@@ -22,6 +22,15 @@ on:
         required: false
         type: boolean
         default: true
+      runner:
+        description: "GitHub Actions macOS runner label"
+        required: false
+        type: choice
+        default: "macos-15-intel"
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: write
@@ -32,8 +41,8 @@ concurrency:
 
 jobs:
   build:
-    name: Build standalone .deb (macOS 15)
-    runs-on: macos-15
+    name: Build standalone .deb (${{ inputs.runner || 'macos-15-intel' }})
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 30
 
     steps:
