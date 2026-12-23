@@ -143,6 +143,7 @@
 "Learn More" = "अधिक जानें";
 "Library Appearance" = "लाइब्रेरी का स्वरूप";
 "Loading extracted Apple virtualization frameworks…" = "निकाले गए Apple वर्चुअलाइज़ेशन फ़्रेमवर्क लोड हो रहे हैं…";
+"Lock Pointer to Display" = "पॉइंटर को डिस्प्ले पर लॉक करें";
 "MAC Address" = "MAC पता";
 "Mac Keyboard" = "Mac कीबोर्ड";
 "Mac Keyboard Shortcuts" = "मैक कीबोर्ड शॉर्टकट";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Metal BC समर्थन";
 "Microphone Input" = "माइक्रोफ़ोन इनपुट";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "न्यूनतम: %llu GB। ऊपरी सीमा फ़ाइल सिस्टम तय करता है।";
+"Mouse Scrolling Speed" = "माउस स्क्रॉल गति";
 "Move Controls" = "कंट्रोल ले जाएँ";
 "Name" = "नाम";
 "Name Already Used" = "नाम पहले से उपयोग में है";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "दायाँ क्लिक करने के लिए दबाकर रखें";
 "Touch and Hold to Secondary Click" = "सेकेंडरी क्लिक के लिए स्पर्श करके रखें";
 "Touch Screen" = "टच स्क्रीन";
+"Trackpad Scrolling Speed" = "ट्रैकपैड स्क्रॉल गति";
 "Turn Off Virtual Mac Guest Tools?" = "Virtual Mac गेस्ट टूल्स बंद करें?";
 "Two Finger Tap Right Click" = "दायाँ क्लिक करने के लिए दो उंगलियों से टैप करें";
 "Two Finger Tap to Secondary Click" = "सेकेंडरी क्लिक के लिए टू-फिंगर टैप";

@@ -143,6 +143,7 @@
 "Learn More" = "Finn ut mer";
 "Library Appearance" = "Bibliotekutseende";
 "Loading extracted Apple virtualization frameworks…" = "Laster inn utpakkede Apple-rammeverk for virtualisering…";
+"Lock Pointer to Display" = "Lås pekeren til skjermen";
 "MAC Address" = "MAC-adresse";
 "Mac Keyboard" = "Mac-tastatur";
 "Mac Keyboard Shortcuts" = "Mac-tastatursnarveier";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Støtte for Metal BC";
 "Microphone Input" = "Mikrofoninngang";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Minimum: %llu GB. Den øvre grensen bestemmes av filsystemet.";
+"Mouse Scrolling Speed" = "Rullehastighet for mus";
 "Move Controls" = "Flytt kontroller";
 "Name" = "Navn";
 "Name Already Used" = "Navnet er allerede i bruk";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Trykk og hold for høyreklikk";
 "Touch and Hold to Secondary Click" = "Trykk og hold for sekundært klikk";
 "Touch Screen" = "Berøringsskjerm";
+"Trackpad Scrolling Speed" = "Rullehastighet for styreflate";
 "Turn Off Virtual Mac Guest Tools?" = "Slå av Virtual Mac-gjesteverktøy?";
 "Two Finger Tap Right Click" = "Trykk med to fingre for høyreklikk";
 "Two Finger Tap to Secondary Click" = "Trykk med to fingre for sekundært klikk";

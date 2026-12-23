@@ -143,6 +143,7 @@
 "Learn More" = "Learn More";
 "Library Appearance" = "Library Appearance";
 "Loading extracted Apple virtualization frameworks…" = "Loading extracted Apple virtualization frameworks…";
+"Lock Pointer to Display" = "Lock Pointer to Display";
 "MAC Address" = "MAC Address";
 "Mac Keyboard" = "Mac Keyboard";
 "Mac Keyboard Shortcuts" = "Mac Keyboard Shortcuts";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Metal BC Support";
 "Microphone Input" = "Microphone Input";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Minimum: %llu GB. The upper limit is determined by the filesystem.";
+"Mouse Scrolling Speed" = "Mouse Scrolling Speed";
 "Move Controls" = "Move Controls";
 "Name" = "Name";
 "Name Already Used" = "Name Already Used";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Touch and Hold Right Click";
 "Touch and Hold to Secondary Click" = "Touch and Hold to Secondary Click";
 "Touch Screen" = "Touch Screen";
+"Trackpad Scrolling Speed" = "Trackpad Scrolling Speed";
 "Turn Off Virtual Mac Guest Tools?" = "Turn Off Virtual Mac Guest Tools?";
 "Two Finger Tap Right Click" = "Two Finger Tap Right Click";
 "Two Finger Tap to Secondary Click" = "Two Finger Tap to Secondary Click";

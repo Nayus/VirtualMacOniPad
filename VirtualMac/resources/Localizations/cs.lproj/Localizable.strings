@@ -143,6 +143,7 @@
 "Learn More" = "Další informace";
 "Library Appearance" = "Vzhled knihovny";
 "Loading extracted Apple virtualization frameworks…" = "Načítání extrahovaných frameworků Apple pro virtualizaci…";
+"Lock Pointer to Display" = "Uzamknout ukazatel na obrazovku";
 "MAC Address" = "MAC adresa";
 "Mac Keyboard" = "Klávesnice Mac";
 "Mac Keyboard Shortcuts" = "Klávesové zkratky Mac";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Podpora Metal BC";
 "Microphone Input" = "Vstup mikrofonu";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Minimum: %llu GB. Horní limit určuje souborový systém.";
+"Mouse Scrolling Speed" = "Rychlost posouvání myší";
 "Move Controls" = "Přesunout ovládací prvky";
 "Name" = "Název";
 "Name Already Used" = "Název se už používá";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Podržení jako pravé kliknutí";
 "Touch and Hold to Secondary Click" = "Klepněte a podržte pro sekundární kliknutí";
 "Touch Screen" = "Dotyková obrazovka";
+"Trackpad Scrolling Speed" = "Rychlost posouvání trackpadu";
 "Turn Off Virtual Mac Guest Tools?" = "Vypnout nástroje hosta Virtual Mac?";
 "Two Finger Tap Right Click" = "Klepnutí dvěma prsty jako pravé kliknutí";
 "Two Finger Tap to Secondary Click" = "Klepnutí dvěma prsty pro sekundární kliknutí";

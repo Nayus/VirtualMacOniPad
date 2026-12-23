@@ -35,6 +35,7 @@ static NSString * const VZStorageSizeKey = @"StorageSize";
 static NSString * const VZNetworkModeKey = @"NetworkMode";
 static NSString * const VZBridgeInterfaceKey = @"BridgeInterface";
 static NSString * const VZBootRecoveryKey = @"BootRecovery";
+static NSString * const VZDisableGuestSIPKey = @"DisableGuestSIP";
 static NSString * const VZSharedDirectoriesKey = @"SharedDirectories";
 static NSString * const VZPointingDeviceKey = @"PointingDevice";
 static NSString * const VZTouchScreenBehaviorKey = @"TouchScreenBehavior";
@@ -354,6 +355,7 @@ NSDictionary *VZVMDefaultOptions(void)
         VZNetworkModeKey: @"NAT",
         VZBridgeInterfaceKey: @"en0",
         VZBootRecoveryKey: @NO,
+        VZDisableGuestSIPKey: @NO,
         VZSharedDirectoriesKey: @[],
         VZPointingDeviceKey: @"MacTrackpad",
         VZTouchScreenBehaviorKey: @"Pointer",

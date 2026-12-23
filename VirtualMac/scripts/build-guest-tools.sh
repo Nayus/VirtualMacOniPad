@@ -18,13 +18,41 @@ MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 SYMBOL_CATALOG="$OUT/VirtualMacGuestTools.xcassets"
 
-"$SCRIPT_DIR/development/build-opengl-guest-compat.sh"
+bash "$SCRIPT_DIR/development/build-opengl-guest-compat.sh"
+# Guest half of the host control bridge (vsock :9960 daemon + CLI).
+CONTROLBRIDGE_OUT="$OUT/controlbridge"
+rm -rf "$CONTROLBRIDGE_OUT"
+OUT="$CONTROLBRIDGE_OUT" bash "$VZ_REPO_ROOT/vz/guest/controlbridge/build.sh"
+need_file "$CONTROLBRIDGE_OUT/vmhostd"
+need_file "$CONTROLBRIDGE_OUT/vmhostctl"
+
+# Menu-bar panel for the control bridge (guest GUI + bidirectional clipboard sync).
+PANEL_OUT="$OUT/controlbridge-panel"
+rm -rf "$PANEL_OUT"
+OUT="$PANEL_OUT" bash "$VZ_REPO_ROOT/vz/guest/controlbridge/panel/build.sh"
+need_file "$PANEL_OUT/VMHostControls.app/Contents/MacOS/VMHostControls"
+
+# Native ControlCenter hook (arm64/arm64e dylib) + root enable/disable helper.
+# Optional: VZGuestTools.m guards installation on its presence, so if a CI SDK
+# omits PrivateFrameworks/DisplayServices.framework we warn and keep building
+# the core ControlBridge (vmhostd + vmhostctl + VMHostControls.app clipboard).
+NATIVECC_OUT="$OUT/controlbridge-nativecc"
+NATIVECC_BUILT=0
+rm -rf "$NATIVECC_OUT"
+if OUT="$NATIVECC_OUT" bash "$VZ_REPO_ROOT/vz/guest/controlbridge/nativecc/build.sh"; then
+    need_file "$NATIVECC_OUT/nativecc.dylib"
+    need_file "$NATIVECC_OUT/vmhostcc"
+    NATIVECC_BUILT=1
+else
+    echo "WARNING: optional nativecc hook failed to build on this SDK; continuing without nativecc (ControlBridge clipboard & panel are unaffected)." >&2
+fi
 
 rm -rf "$APP" "$OUT/VirtualMac.iconset" "$OUT/payload" "$SYMBOL_CATALOG"
 rm -f "$OUT/VirtualMacGuestTools.arm64" \
     "$OUT/VirtualMacGuestTools.x86_64" \
     "$OUT/OpenGLPVGCompat.dylib" \
     "$OUT/com.mac.virtual.guest-tools.plist" \
+    "$OUT/com.mac.virtual.network-watchdog.plist" \
     "$OUT/com.mac.virtual.opengl-compat.plist" \
     "$OUT/Virtual Mac OpenGL Acceleration" \
     "$OUT/VirtualMacGuestTools.tar.gz"
@@ -32,7 +60,7 @@ mkdir -p "$MACOS" "$RESOURCES"
 cp "$VZ_REPO_ROOT/vz/guest/VirtualMacGuestTools-Info.plist" \
     "$CONTENTS/Info.plist"
 plutil -replace CFBundleShortVersionString -string \
-    "${VZ_RELEASE_VERSION:-1.2.3}" "$CONTENTS/Info.plist"
+    "${VZ_RELEASE_VERSION:-1.2.4}" "$CONTENTS/Info.plist"
 
 for architecture in arm64 x86_64; do
     xcrun --sdk macosx clang -arch "$architecture" -fblocks \
@@ -73,12 +101,43 @@ codesign --force --sign - "$APP"
 cp "$OPENGL_OUT/OpenGLPVGCompat.dylib" "$OUT/OpenGLPVGCompat.dylib"
 cp "$VZ_REPO_ROOT/vz/guest/com.mac.virtual.guest-tools.plist" \
     "$OUT/com.mac.virtual.guest-tools.plist"
+cp "$VZ_REPO_ROOT/vz/guest/network-watchdog.sh" \
+    "$OUT/network-watchdog.sh"
+cp "$VZ_REPO_ROOT/vz/guest/com.mac.virtual.network-watchdog.plist" \
+    "$OUT/com.mac.virtual.network-watchdog.plist"
 PAYLOAD="$OUT/payload"
-mkdir -p "$PAYLOAD/Library/VirtualMac" "$PAYLOAD/Library/LaunchAgents"
+mkdir -p "$PAYLOAD/Library/VirtualMac/ControlBridge" \
+    "$PAYLOAD/Library/LaunchAgents" "$PAYLOAD/Library/LaunchDaemons"
 cp -R "$APP" "$PAYLOAD/Library/VirtualMac/"
 cp "$OUT/OpenGLPVGCompat.dylib" "$PAYLOAD/Library/VirtualMac/"
+cp "$OUT/network-watchdog.sh" "$PAYLOAD/Library/VirtualMac/"
 cp "$OUT/com.mac.virtual.guest-tools.plist" \
     "$PAYLOAD/Library/LaunchAgents/"
+cp "$OUT/com.mac.virtual.network-watchdog.plist" \
+    "$PAYLOAD/Library/LaunchDaemons/"
+# Control bridge payload: root daemon + CLI + menu-bar panel + optional nativecc,
+# installed by VZGuestToolsInstallPayload() in the host app.
+cp "$CONTROLBRIDGE_OUT/vmhostd" "$CONTROLBRIDGE_OUT/vmhostctl" \
+    "$PAYLOAD/Library/VirtualMac/ControlBridge/"
+cp "$VZ_REPO_ROOT/vz/guest/controlbridge/vmhostctl.m" \
+    "$PAYLOAD/Library/VirtualMac/ControlBridge/vmhostctl.m"
+cp "$VZ_REPO_ROOT/vz/guest/controlbridge/README.md" \
+    "$PAYLOAD/Library/VirtualMac/ControlBridge/README.md"
+cp "$VZ_REPO_ROOT/vz/guest/controlbridge/com.mac.virtual.controlbridge.plist" \
+    "$PAYLOAD/Library/LaunchDaemons/"
+cp -R "$PANEL_OUT/VMHostControls.app" \
+    "$PAYLOAD/Library/VirtualMac/ControlBridge/"
+cp "$VZ_REPO_ROOT/vz/guest/controlbridge/panel/com.mac.virtual.controlbridge.panel.plist" \
+    "$PAYLOAD/Library/LaunchAgents/"
+cp "$VZ_REPO_ROOT/vz/guest/controlbridge/panel/README.md" \
+    "$PAYLOAD/Library/VirtualMac/ControlBridge/PANEL-README.md"
+if [[ "$NATIVECC_BUILT" == 1 ]]; then
+    mkdir -p "$PAYLOAD/Library/VirtualMac/ControlBridge/nativecc"
+    cp "$NATIVECC_OUT/nativecc.dylib" "$NATIVECC_OUT/vmhostcc" \
+        "$PAYLOAD/Library/VirtualMac/ControlBridge/nativecc/"
+    cp "$VZ_REPO_ROOT/vz/guest/controlbridge/nativecc/README.md" \
+        "$PAYLOAD/Library/VirtualMac/ControlBridge/nativecc/README.md"
+fi
 # Do not encode checkout provenance into the guest payload. macOS 27 launchd
 # rejects quarantined LaunchAgents even when their syntax, ownership, and code
 # signature are valid.

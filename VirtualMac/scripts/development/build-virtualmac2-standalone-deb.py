@@ -129,8 +129,19 @@ def stage_app(source, binaries, destination, version, build):
     if info.get("CFBundleIdentifier") != "com.mac.virtual.v2" or info.get("VirtualMacRuntimeRoot") != RUNTIME:
         raise ValueError("Input app is not the Virtual Mac 2 bundle")
     upstream = info["CFBundleShortVersionString"]
-    info.update(CFBundleShortVersionString=version, CFBundleVersion=build,
-                CFBundleDisplayName=info["CFBundleDisplayName"].replace(upstream, version))
+    info.update(
+        CFBundleShortVersionString=version,
+        CFBundleVersion=build,
+        CFBundleDisplayName=info["CFBundleDisplayName"].replace(upstream, version),
+        NSBluetoothAlwaysUsageDescription="Control the iPad Bluetooth radio from the macOS virtual machine.",
+        NSBluetoothPeripheralUsageDescription="Control the iPad Bluetooth radio from the macOS virtual machine.",
+        UIBackgroundModes=["audio"],
+        UIRequiresFullScreen=True,
+    )
+    for stale_key in ("NSLocationWhenInUseUsageDescription",
+                      "NSLocationAlwaysAndWhenInUseUsageDescription",
+                      "NSLocationAlwaysUsageDescription"):
+        info.pop(stale_key, None)
     info_path.write_bytes(plistlib.dumps(info))
     # Localized names carry the version too, for example "虚拟Mac 2.0.0beta1".
     for strings in destination.glob("*.lproj/InfoPlist.strings"):
@@ -140,14 +151,33 @@ def stage_app(source, binaries, destination, version, build):
             if isinstance(value, str):
                 localized[key] = value.replace(upstream, version)
         strings.write_bytes(plistlib.dumps(localized, fmt=plistlib.FMT_BINARY))
-    # Preserve the upstream rights and apply the fork's input and IPSW import rights.
+    # Preserve the upstream rights and apply the merged input, IPSW import, and
+    # ControlBridge rights (brightness, Wi-Fi, Bluetooth, AirDrop, TCC).
     entitlements = destination.parent / "app-entitlements.plist"
     granted = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", str(source),
                                  capture_output=True).stdout)
     fork = plistlib.loads((REPO / "vz/host/VirtualMac.entitlements").read_bytes())
+    extra_keys = {
+        "com.apple.private.security.storage.AppDataContainers",
+        "com.apple.backboard.displaybrightness",
+        "com.apple.wifi.manager-access",
+        "com.apple.sharing.Client",
+        "com.apple.sharing.DeviceDiscovery",
+        "com.apple.private.airdrop.discovery",
+        "com.apple.private.airdrop.settings",
+        "com.apple.bluetooth.control",
+        "com.apple.bluetooth.internal",
+        "com.apple.bluetooth.system",
+    }
     granted.update({key: value for key, value in fork.items()
                     if key.startswith("com.apple.private.hid.client.")
-                    or key == "com.apple.private.security.storage.AppDataContainers"})
+                    or key in extra_keys})
+    if isinstance(fork.get("com.apple.private.tcc.allow"), list):
+        merged_tcc = list(granted.get("com.apple.private.tcc.allow", []))
+        for service in fork["com.apple.private.tcc.allow"]:
+            if service not in merged_tcc:
+                merged_tcc.append(service)
+        granted["com.apple.private.tcc.allow"] = merged_tcc
     entitlements.write_bytes(plistlib.dumps(granted))
     run("codesign", "--force", "--sign", "-", "--timestamp=none", "--identifier",
         "com.mac.virtual.v2", "--entitlements", str(entitlements), str(destination))
@@ -164,8 +194,8 @@ def main():
     parser.add_argument("--upstream-tree", type=Path, required=True)
     parser.add_argument("--binaries", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--release-version", default="2.2.0beta2")
-    parser.add_argument("--build-number", default="1005")
+    parser.add_argument("--release-version", default="2.2.0beta2-merged")
+    parser.add_argument("--build-number", default="1006")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9][A-Za-z0-9.+-]*", args.release_version) or not re.fullmatch(r"[0-9]+", args.build_number):
         parser.error("Expected a safe release version and numeric build number")

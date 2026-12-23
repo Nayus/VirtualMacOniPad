@@ -143,6 +143,7 @@
 "Learn More" = "Μάθετε περισσότερα";
 "Library Appearance" = "Εμφάνιση βιβλιοθήκης";
 "Loading extracted Apple virtualization frameworks…" = "Φόρτωση εξαχθέντων framework εικονικοποίησης της Apple…";
+"Lock Pointer to Display" = "Κλείδωμα δείκτη στην οθόνη";
 "MAC Address" = "Διεύθυνση MAC";
 "Mac Keyboard" = "Πληκτρολόγιο Mac";
 "Mac Keyboard Shortcuts" = "Συντομεύσεις πληκτρολογίου Mac";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Υποστήριξη Metal BC";
 "Microphone Input" = "Είσοδος μικροφώνου";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Ελάχιστο: %llu GB. Το ανώτατο όριο καθορίζεται από το σύστημα αρχείων.";
+"Mouse Scrolling Speed" = "Ταχύτητα κύλισης ποντικιού";
 "Move Controls" = "Μετακίνηση χειριστηρίων";
 "Name" = "Όνομα";
 "Name Already Used" = "Το όνομα χρησιμοποιείται ήδη";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Παρατεταμένο άγγιγμα για δεξί κλικ";
 "Touch and Hold to Secondary Click" = "Αγγίξτε παρατεταμένα για δευτερεύον κλικ";
 "Touch Screen" = "Οθόνη αφής";
+"Trackpad Scrolling Speed" = "Ταχύτητα κύλισης επιφάνειας αφής";
 "Turn Off Virtual Mac Guest Tools?" = "Απενεργοποίηση εργαλείων επισκέπτη Virtual Mac;";
 "Two Finger Tap Right Click" = "Άγγιγμα με δύο δάχτυλα για δεξί κλικ";
 "Two Finger Tap to Secondary Click" = "Πατήστε με δύο δάχτυλα για δευτερεύον κλικ";

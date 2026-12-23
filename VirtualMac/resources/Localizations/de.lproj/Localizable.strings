@@ -143,6 +143,7 @@
 "Learn More" = "Weitere Infos";
 "Library Appearance" = "Darstellung der Mediathek";
 "Loading extracted Apple virtualization frameworks…" = "Extrahierte Apple-Frameworks für Virtualisierung werden geladen …";
+"Lock Pointer to Display" = "Zeiger am Bildschirm fixieren";
 "MAC Address" = "MAC-Adresse";
 "Mac Keyboard" = "Mac-Tastatur";
 "Mac Keyboard Shortcuts" = "Mac-Tastaturkürzel";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Metal-BC-Unterstützung";
 "Microphone Input" = "Mikrofoneingang";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Minimum: %llu GB. Die Obergrenze wird vom Dateisystem bestimmt.";
+"Mouse Scrolling Speed" = "Maus-Scrollgeschwindigkeit";
 "Move Controls" = "Bedienelemente verschieben";
 "Name" = "Name";
 "Name Already Used" = "Name bereits vergeben";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Gedrückthalten als Rechtsklick";
 "Touch and Hold to Secondary Click" = "Berühren und halten Sie für einen sekundären Klick";
 "Touch Screen" = "Touchscreen";
+"Trackpad Scrolling Speed" = "Trackpad-Scrollgeschwindigkeit";
 "Turn Off Virtual Mac Guest Tools?" = "Virtual Mac-Gastwerkzeuge deaktivieren?";
 "Two Finger Tap Right Click" = "Zweifingertipp als Rechtsklick";
 "Two Finger Tap to Secondary Click" = "Zwei-Finger-Tippen für sekundären Klick";

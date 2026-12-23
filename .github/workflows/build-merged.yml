@@ -1,0 +1,169 @@
+name: Build VirtualMac2 Merged (.deb)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Release version string (e.g. 2.2.0beta2-merged)"
+        required: false
+        default: "2.2.0beta2-merged"
+      build_number:
+        description: "Numeric build number (e.g. 1006)"
+        required: false
+        default: "1006"
+      create_release:
+        description: "Also publish a GitHub Release with direct .deb download link"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-merged-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build standalone .deb (macOS 15)
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode and SDKs
+        run: |
+          echo "Selected Xcode: $(xcode-select -p)"
+          xcodebuild -version
+          echo "macOS SDK: $(xcrun --sdk macosx --show-sdk-path)"
+          echo "iOS SDK:   $(xcrun --sdk iphoneos --show-sdk-path)"
+          python3 --version
+
+      - name: Install Procursus ldid
+        run: |
+          brew unlink ldid 2>/dev/null || true
+          brew install ldid-procursus || brew install ldid
+          which ldid
+          ldid 2>&1 | head -n 3 || true
+
+      - name: Cache upstream base packages
+        uses: actions/cache@v4
+        with:
+          path: .upstream-debs
+          key: upstream-debs-1.2.4-d8765add-2.0.0b1-853d6a92
+
+      - name: Resolve version and build number
+        id: meta
+        run: |
+          VERSION="${{ github.event.inputs.release_version }}"
+          BUILD_NUM="${{ github.event.inputs.build_number }}"
+          if [[ -z "$VERSION" ]]; then
+            if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+              VERSION="${GITHUB_REF_NAME#v}"
+            else
+              VERSION="2.2.0beta2-merged"
+            fi
+          fi
+          if [[ -z "$BUILD_NUM" ]]; then
+            BUILD_NUM="1006"
+          fi
+          # Strip any unsafe characters for dpkg version rules
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "deb_name=VirtualMac2_${VERSION}_${BUILD_NUM}_standalone.deb" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION (build $BUILD_NUM)"
+
+      - name: Build standalone Virtual Mac 2 merged .deb
+        run: |
+          rm -rf output
+          bash build-on-mac.sh \
+            --release-version "${{ steps.meta.outputs.version }}" \
+            --build-number "${{ steps.meta.outputs.build_number }}"
+
+      - name: Build optional VZLowPower tweak
+        run: |
+          mkdir -p output/optional-tweaks
+          VZ_IGNORE_ENV_FILE=1 VZ_BUILD_ROOT="$RUNNER_TEMP/lowpower-build" \
+            bash VirtualMac/scripts/build-lowpower-tweak.sh
+          cp "$RUNNER_TEMP/lowpower-build/ipad-tweak/VZLowPower.dylib" \
+             "$RUNNER_TEMP/lowpower-build/ipad-tweak/VZLowPower.plist" \
+             output/optional-tweaks/
+          shasum -a 256 output/optional-tweaks/VZLowPower.dylib >> output/SHA256SUMS
+
+      - name: Verify built artifacts and write job summary
+        run: |
+          DEB="output/${{ steps.meta.outputs.deb_name }}"
+          test -f "$DEB"
+          SIZE="$(ls -lh "$DEB" | awk '{print $5}')"
+          SHA="$(shasum -a 256 "$DEB" | awk '{print $1}')"
+          {
+            echo "## Virtual Mac 2 Merged Build Ready"
+            echo ""
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Package | \`${{ steps.meta.outputs.deb_name }}\` |"
+            echo "| Version | \`${{ steps.meta.outputs.version }}\` (\`${{ steps.meta.outputs.build_number }}\`) |"
+            echo "| Size | \`$SIZE\` |"
+            echo "| SHA-256 | \`$SHA\` |"
+            echo ""
+            echo "### Install on iPad (Dopamine rootless, iPadOS 16.1-16.3.1)"
+            echo '```bash'
+            echo "sudo dpkg -i /tmp/${{ steps.meta.outputs.deb_name }}"
+            echo "sudo /var/jb/usr/bin/sbreload"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat output/SHA256SUMS
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VirtualMac2-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.build_number }}
+          path: |
+            output/*.deb
+            output/SHA256SUMS
+            output/release-manifest.json
+            output/optional-tweaks/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' && inputs.create_release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+            TAG="v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.build_number }}"
+          fi
+          NOTES="Merged VirtualMacOniPad build combining netsflex 2.2.0beta2 (macOS 27 PVG / Liquid Glass GPU, VideoToolbox HW decode, native touch screen, Magic Trackpad, disk I/O cache) with LemomQ 1.2.4 (ControlBridge bidirectional clipboard sync, locked-screen presentation suppression, background VM pause/resume, UTC time sync on resume, scroll speed + 20-deg axial lock, SpringBoard edge Dock/affordance suppression, and guest network watchdog)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "output/${{ steps.meta.outputs.deb_name }}" \
+              output/SHA256SUMS \
+              output/release-manifest.json \
+              output/optional-tweaks/VZLowPower.dylib \
+              output/optional-tweaks/VZLowPower.plist \
+              --clobber
+          else
+            gh release create "$TAG" \
+              --target "$GITHUB_SHA" \
+              "output/${{ steps.meta.outputs.deb_name }}" \
+              output/SHA256SUMS \
+              output/release-manifest.json \
+              output/optional-tweaks/VZLowPower.dylib \
+              output/optional-tweaks/VZLowPower.plist \
+              --title "Virtual Mac ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.build_number }})" \
+              --notes "$NOTES" \
+              --prerelease
+          fi

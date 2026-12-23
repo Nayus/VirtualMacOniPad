@@ -143,6 +143,7 @@
 "Learn More" = "Daha Fazla Bilgi";
 "Library Appearance" = "Arşiv Görünümü";
 "Loading extracted Apple virtualization frameworks…" = "Çıkarılan Apple sanallaştırma framework’leri yükleniyor…";
+"Lock Pointer to Display" = "İmleci ekrana kilitle";
 "MAC Address" = "MAC Adresi";
 "Mac Keyboard" = "Mac Klavyesi";
 "Mac Keyboard Shortcuts" = "Mac Klavye Kısayolları";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Metal BC Desteği";
 "Microphone Input" = "Mikrofon Girişi";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Minimum: %llu GB. Üst sınırı dosya sistemi belirler.";
+"Mouse Scrolling Speed" = "Fare Kaydırma Hızı";
 "Move Controls" = "Denetimleri Taşı";
 "Name" = "Ad";
 "Name Already Used" = "Ad Zaten Kullanılıyor";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Sağ Tıklamak için Dokunup Tut";
 "Touch and Hold to Secondary Click" = "İkincil Tıklama için Dokunup Basılı Tutun";
 "Touch Screen" = "Dokunmatik Ekran";
+"Trackpad Scrolling Speed" = "İzleme Dörtgeni Kaydırma Hızı";
 "Turn Off Virtual Mac Guest Tools?" = "Virtual Mac Konuk Araçları Kapatılsın mı?";
 "Two Finger Tap Right Click" = "Sağ Tıklamak için İki Parmakla Dokun";
 "Two Finger Tap to Secondary Click" = "İkincil Tıklama için İki Parmakla Dokunma";

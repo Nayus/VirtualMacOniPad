@@ -143,6 +143,7 @@
 "Learn More" = "Več o tem";
 "Library Appearance" = "Videz knjižnice";
 "Loading extracted Apple virtualization frameworks…" = "Nalaganje izločenih Applovih ogrodij za virtualizacijo…";
+"Lock Pointer to Display" = "Zakleni kazalec na zaslonu";
 "MAC Address" = "Naslov MAC";
 "Mac Keyboard" = "Tipkovnica Mac";
 "Mac Keyboard Shortcuts" = "Bližnjice na tipkovnici Mac";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Podpora za Metal BC";
 "Microphone Input" = "Vhod mikrofona";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Najmanj: %llu GB. Zgornjo mejo določa datotečni sistem.";
+"Mouse Scrolling Speed" = "Hitrost drsenja z miško";
 "Move Controls" = "Premakni kontrolnike";
 "Name" = "Ime";
 "Name Already Used" = "Ime je že uporabljeno";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Dotik in pridržanje za desni klik";
 "Touch and Hold to Secondary Click" = "Dotik in pridržanje za sekundarni klik";
 "Touch Screen" = "Zaslon na dotik";
+"Trackpad Scrolling Speed" = "Hitrost drsenja sledilne ploščice";
 "Turn Off Virtual Mac Guest Tools?" = "Izklopim gostujoča orodja Virtual Mac?";
 "Two Finger Tap Right Click" = "Dotik z dvema prstoma za desni klik";
 "Two Finger Tap to Secondary Click" = "Dotik z dvema prstoma za sekundarni klik";

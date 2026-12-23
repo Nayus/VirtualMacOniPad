@@ -39,6 +39,14 @@ need_file "$VZ_REPO_ROOT/vz/host/VZTrackpadScrollBridge.m"
 need_file "$VZ_REPO_ROOT/vz/host/VZUSBTrackpadRelay.m"
 need_file "$VZ_REPO_ROOT/vz/host/VZTouchScreenRelay.m"
 need_file "$VZ_REPO_ROOT/vz/host/VZGuestTools.m"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridge.h"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridge.m"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridgeExtensions.h"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridgeExtensions.m"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridgeWiFiExt.m"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridgeBluetoothExt.m"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridgeVolumeExt.m"
+need_file "$VZ_REPO_ROOT/vz/host/VZControlBridgeAirDropExt.m"
 need_file "$VZ_REPO_ROOT/vz/host/VZGuestRuntimePolicy.m"
 need_file "$VZ_REPO_ROOT/vz/host/VZVMLibraryViewController.m"
 need_file "$VZ_REPO_ROOT/vz/host/VirtualMacApp.m"
@@ -61,7 +69,7 @@ cp "$VZ_BUILD_ROOT/guest-tools/VirtualMacGuestTools.tar.gz" \
     "$APP/GuestTools/VirtualMacGuestTools.tar.gz"
 sips -Z 320 "$VZ_REPO_ROOT/assets/VirtualMacTemplate.png" \
     --out "$APP/VirtualMacTemplate.png" >/dev/null
-APP_VERSION="${VZ_RELEASE_VERSION:-1.2.3}"
+APP_VERSION="${VZ_RELEASE_VERSION:-1.2.4}"
 APP_BUILD="$(git -C "$VZ_REPO_ROOT" rev-list --count HEAD)"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" \
     "$APP/Info.plist"
@@ -108,7 +116,7 @@ done
 xcrun --sdk iphoneos clang \
     -arch arm64 -miphoneos-version-min="$VZ_IPADOS_MIN_VERSION" -isysroot "$SDK" -fblocks \
     -framework AVFAudio -framework CoreImage -framework Foundation \
-    -framework GameController -framework Metal -framework Security -framework UIKit \
+    -framework GameController -framework MediaPlayer -framework Metal -framework Security -framework UIKit \
     -framework UniformTypeIdentifiers -framework QuartzCore -framework IOKit \
     -Wl,-export_dynamic -Wl,-undefined,dynamic_lookup \
     "$VZ_REPO_ROOT/vz/host/NSViewShim.m" \
@@ -118,6 +126,12 @@ xcrun --sdk iphoneos clang \
     "$VZ_REPO_ROOT/vz/host/VZRestoreCatalog.m" \
     "$VZ_REPO_ROOT/vz/host/VZSupport.m" \
     "$VZ_REPO_ROOT/vz/host/VZGuestTools.m" \
+    "$VZ_REPO_ROOT/vz/host/VZControlBridge.m" \
+    "$VZ_REPO_ROOT/vz/host/VZControlBridgeExtensions.m" \
+    "$VZ_REPO_ROOT/vz/host/VZControlBridgeWiFiExt.m" \
+    "$VZ_REPO_ROOT/vz/host/VZControlBridgeBluetoothExt.m" \
+    "$VZ_REPO_ROOT/vz/host/VZControlBridgeVolumeExt.m" \
+    "$VZ_REPO_ROOT/vz/host/VZControlBridgeAirDropExt.m" \
     "$VZ_REPO_ROOT/vz/host/VZGuestRuntimePolicy.m" \
     "$VZ_REPO_ROOT/vz/host/VZNewVMViewController.m" \
     "$VZ_REPO_ROOT/vz/host/VZProgressViewController.m" \

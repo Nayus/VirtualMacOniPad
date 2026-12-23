@@ -143,6 +143,7 @@
 "Learn More" = "Подробнее";
 "Library Appearance" = "Вид библиотеки";
 "Loading extracted Apple virtualization frameworks…" = "Загрузка извлечённых фреймворков виртуализации Apple…";
+"Lock Pointer to Display" = "Закрепить указатель на экране";
 "MAC Address" = "MAC Адрес";
 "Mac Keyboard" = "Клавиатура Mac";
 "Mac Keyboard Shortcuts" = "Сочетания клавиш Mac";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Поддержка Metal BC";
 "Microphone Input" = "Вход микрофона";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Минимум: %llu ГБ. Верхний предел определяется файловой системой.";
+"Mouse Scrolling Speed" = "Скорость прокрутки мыши";
 "Move Controls" = "Переместить элементы управления";
 "Name" = "Имя";
 "Name Already Used" = "Имя уже используется";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Удержание для правого клика";
 "Touch and Hold to Secondary Click" = "Нажмите и удерживайте для вторичного щелчка";
 "Touch Screen" = "Сенсорный экран";
+"Trackpad Scrolling Speed" = "Скорость прокрутки трекпада";
 "Turn Off Virtual Mac Guest Tools?" = "Выключить гостевые инструменты Virtual Mac?";
 "Two Finger Tap Right Click" = "Касание двумя пальцами для правого клика";
 "Two Finger Tap to Secondary Click" = "Касание двумя пальцами для вторичного щелчка";

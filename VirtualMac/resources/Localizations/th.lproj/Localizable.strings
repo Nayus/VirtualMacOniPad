@@ -143,6 +143,7 @@
 "Learn More" = "ดูเพิ่มเติม";
 "Library Appearance" = "ลักษณะคลัง";
 "Loading extracted Apple virtualization frameworks…" = "กำลังโหลดเฟรมเวิร์กการจำลองเสมือนของ Apple ที่แยกออกมา…";
+"Lock Pointer to Display" = "ล็อกตัวชี้ไว้บนหน้าจอ";
 "MAC Address" = "ที่อยู่ MAC";
 "Mac Keyboard" = "แป้นพิมพ์ Mac";
 "Mac Keyboard Shortcuts" = "แป้นพิมพ์ลัด Mac";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "รองรับ Metal BC";
 "Microphone Input" = "สัญญาณไมโครโฟนเข้า";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "ขั้นต่ำ: %llu GB ขีดจำกัดสูงสุดขึ้นอยู่กับระบบไฟล์";
+"Mouse Scrolling Speed" = "ความเร็วการเลื่อนของเมาส์";
 "Move Controls" = "ย้ายตัวควบคุม";
 "Name" = "ชื่อ";
 "Name Already Used" = "ชื่อนี้ถูกใช้แล้ว";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "แตะค้างเพื่อคลิกขวา";
 "Touch and Hold to Secondary Click" = "แตะค้างไว้เพื่อคลิกรอง";
 "Touch Screen" = "หน้าจอสัมผัส";
+"Trackpad Scrolling Speed" = "ความเร็วการเลื่อนของแทร็คแพด";
 "Turn Off Virtual Mac Guest Tools?" = "ปิดเครื่องมือเกสต์ของ Virtual Mac หรือไม่";
 "Two Finger Tap Right Click" = "แตะสองนิ้วเพื่อคลิกขวา";
 "Two Finger Tap to Secondary Click" = "แตะสองนิ้วเพื่อคลิกรอง";

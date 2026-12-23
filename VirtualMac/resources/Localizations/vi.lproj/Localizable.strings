@@ -143,6 +143,7 @@
 "Learn More" = "Tìm hiểu thêm";
 "Library Appearance" = "Giao diện thư viện";
 "Loading extracted Apple virtualization frameworks…" = "Đang tải các framework ảo hóa Apple đã trích xuất…";
+"Lock Pointer to Display" = "Khóa con trỏ vào màn hình";
 "MAC Address" = "Địa chỉ MAC";
 "Mac Keyboard" = "Bàn phím Mac";
 "Mac Keyboard Shortcuts" = "Phím tắt Mac";
@@ -154,6 +155,7 @@
 "Metal BC Support" = "Hỗ trợ Metal BC";
 "Microphone Input" = "Đầu vào micrô";
 "Minimum: %llu GB. The upper limit is determined by the filesystem." = "Tối thiểu: %llu GB. Giới hạn trên do hệ thống tệp quyết định.";
+"Mouse Scrolling Speed" = "Tốc độ cuộn chuột";
 "Move Controls" = "Di chuyển nút điều khiển";
 "Name" = "Tên";
 "Name Already Used" = "Tên đã được sử dụng";
@@ -278,6 +280,7 @@
 "Touch and Hold Right Click" = "Chạm và giữ để nhấp chuột phải";
 "Touch and Hold to Secondary Click" = "Chạm và giữ cho lần nhấp phụ";
 "Touch Screen" = "Màn hình cảm ứng";
+"Trackpad Scrolling Speed" = "Tốc độ cuộn bàn di chuột";
 "Turn Off Virtual Mac Guest Tools?" = "Tắt công cụ máy khách Virtual Mac?";
 "Two Finger Tap Right Click" = "Chạm hai ngón để nhấp chuột phải";
 "Two Finger Tap to Secondary Click" = "Nhấn bằng hai ngón tay để nhấp chuột phụ";

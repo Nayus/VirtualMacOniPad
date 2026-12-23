@@ -70,12 +70,15 @@ VZ_IGNORE_ENV_FILE=1 VZ_BUILD_ROOT="$WORK/guest-build" VZ_GUEST_TOOLS_BUILD="$BI
 # Application and diagnostics, as scripts/build-ipad-app.sh compiles them.
 xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.1 -isysroot "$SDK" -fblocks \
     -framework AVFAudio -framework CoreImage -framework Foundation \
-    -framework GameController -framework Metal -framework Security -framework UIKit \
+    -framework GameController -framework MediaPlayer -framework Metal -framework Security -framework UIKit \
     -framework UniformTypeIdentifiers -framework QuartzCore -framework IOKit \
     -Wl,-export_dynamic -Wl,-undefined,dynamic_lookup \
     "$HOST/NSViewShim.m" "$HOST/VZAppSettings.m" "$HOST/VZDiagnostics.m" \
     "$HOST/VZFailureDetailsViewController.m" "$HOST/VZRestoreCatalog.m" "$HOST/VZSupport.m" \
-    "$HOST/VZGuestTools.m" "$HOST/VZGuestRuntimePolicy.m" "$HOST/VZNewVMViewController.m" \
+    "$HOST/VZGuestTools.m" "$HOST/VZControlBridge.m" "$HOST/VZControlBridgeExtensions.m" \
+    "$HOST/VZControlBridgeWiFiExt.m" "$HOST/VZControlBridgeBluetoothExt.m" \
+    "$HOST/VZControlBridgeVolumeExt.m" "$HOST/VZControlBridgeAirDropExt.m" \
+    "$HOST/VZGuestRuntimePolicy.m" "$HOST/VZNewVMViewController.m" \
     "$HOST/VZProgressViewController.m" "$HOST/VZSettingsViewController.m" \
     "$HOST/VZTrackpadScrollBridge.m" "$HOST/VZVMLibraryViewController.m" \
     "$HOST/VZUSBTrackpadRelay.m" "$HOST/VZTouchScreenRelay.m" "$HOST/VirtualMacApp.m" \
@@ -103,7 +106,7 @@ done
 
 # SpringBoard keyboard passthrough, as scripts/build-springboard-tweak.sh builds it.
 xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min=14.5 -isysroot "$SDK" \
-    -dynamiclib -fblocks -framework Foundation -Wl,-undefined,dynamic_lookup \
+    -dynamiclib -fblocks -framework Foundation -framework CoreGraphics -Wl,-undefined,dynamic_lookup \
     -install_name /var/jb/Library/MobileSubstrate/DynamicLibraries/VZKeyboardPassthrough.dylib \
     "$REPO_ROOT/vz/tweak/VZKeyboardPassthrough.m" -o "$BIN/VZKeyboardPassthrough.dylib"
 ldid -S "$BIN/VZKeyboardPassthrough.dylib"
