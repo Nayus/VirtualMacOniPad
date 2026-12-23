@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 
 #include <dlfcn.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -41,10 +42,11 @@ static BOOL VZSettingEnabled(NSString *key)
     if ([value isKindOfClass:NSNumber.class] ||
         [value isKindOfClass:NSString.class])
         return [value boolValue];
-    // Match the app's defaults exactly. Shortcut capture is the only
-    // SpringBoard behavior enabled until the user opts in; edge and
-    // multitasking gesture suppression remain off.
-    return [key isEqualToString:@"KeyboardShortcutCapture"];
+    // Match the app's defaults exactly. Shortcut capture and home indicator
+    // suppression default to on; edge and multitasking gesture suppression
+    // remain off until the user opts in.
+    return [key isEqualToString:@"KeyboardShortcutCapture"] ||
+        [key isEqualToString:@"HomeIndicatorSuppression"];
 }
 
 static void VZReloadSettings(void)
@@ -168,11 +170,117 @@ static BOOL VZSharedApplicationIsTarget(void)
     return application && VirtualMacVMIsActive(application);
 }
 
+// Detect whether a Slide Over floating app is currently visible on screen
+// (SBFloatingConfigurationLeft == 1 or SBFloatingConfigurationRight == 2;
+// stashed off-screen values 3/4 return NO). While Slide Over is visible,
+// allow SpringBoard's Slide Over move/swipe-dismiss gestures through even when
+// SystemGestureSuppression / MultitaskingGestureSuppression are enabled.
+static BOOL VZLayoutStateHasVisibleSlideOver(id layoutState)
+{
+    if (!layoutState)
+        return NO;
+    SEL cfgSel = sel_registerName("floatingConfiguration");
+    if (![layoutState respondsToSelector:cfgSel])
+        return NO;
+    NSInteger cfg = ((NSInteger (*)(id, SEL))objc_msgSend)(layoutState, cfgSel);
+    // 1 = Left (visible), 2 = Right (visible); 0 = none, 3/4 = stashed.
+    return cfg == 1 || cfg == 2;
+}
+
+static BOOL VZIsSlideOverVisible(void)
+{
+    @try {
+        id application = ((id (*)(id, SEL))objc_msgSend)(
+            objc_getClass("UIApplication"),
+            sel_registerName("sharedApplication"));
+        SEL scenesSel = sel_registerName("connectedScenes");
+        SEL providerSel = sel_registerName("layoutStateProvider");
+        SEL stateSel = sel_registerName("layoutState");
+        if (application && [application respondsToSelector:scenesSel]) {
+            id scenes = ((id (*)(id, SEL))objc_msgSend)(application, scenesSel);
+            for (id scene in scenes) {
+                if (![scene respondsToSelector:providerSel])
+                    continue;
+                id provider = ((id (*)(id, SEL))objc_msgSend)(scene, providerSel);
+                if (provider && [provider respondsToSelector:stateSel]) {
+                    id state = ((id (*)(id, SEL))objc_msgSend)(provider, stateSel);
+                    if (VZLayoutStateHasVisibleSlideOver(state))
+                        return YES;
+                }
+            }
+        }
+        Class managerClass = objc_getClass("SBWindowSceneManager");
+        if (managerClass && [managerClass respondsToSelector:
+                sel_registerName("sharedInstance")]) {
+            id mgr = ((id (*)(id, SEL))objc_msgSend)(
+                managerClass, sel_registerName("sharedInstance"));
+            if (mgr && [mgr respondsToSelector:
+                    sel_registerName("activeDisplayWindowScene")]) {
+                id scene = ((id (*)(id, SEL))objc_msgSend)(
+                    mgr, sel_registerName("activeDisplayWindowScene"));
+                if (scene && [scene respondsToSelector:providerSel]) {
+                    id provider = ((id (*)(id, SEL))objc_msgSend)(
+                        scene, providerSel);
+                    if (provider && [provider respondsToSelector:stateSel]) {
+                        id state = ((id (*)(id, SEL))objc_msgSend)(
+                            provider, stateSel);
+                        if (VZLayoutStateHasVisibleSlideOver(state))
+                            return YES;
+                    }
+                }
+            }
+        }
+        Class workspaceClass = objc_getClass("SBMainWorkspace");
+        if (workspaceClass && [workspaceClass respondsToSelector:
+                sel_registerName("sharedInstance")]) {
+            id ws = ((id (*)(id, SEL))objc_msgSend)(
+                workspaceClass, sel_registerName("sharedInstance"));
+            if (ws && [ws respondsToSelector:
+                    sel_registerName("currentLayoutState")]) {
+                id state = ((id (*)(id, SEL))objc_msgSend)(
+                    ws, sel_registerName("currentLayoutState"));
+                if (VZLayoutStateHasVisibleSlideOver(state))
+                    return YES;
+            }
+        }
+    } @catch (NSException *exception) {
+        (void)exception;
+    }
+    return NO;
+}
+
+static BOOL VZIsSlideOverGestureRecognizer(id recognizer)
+{
+    if (!recognizer)
+        return NO;
+    @try {
+        NSString *clsName = NSStringFromClass(object_getClass(recognizer));
+        if ([clsName containsString:@"Floating"] ||
+            [clsName containsString:@"SlideOver"] ||
+            [clsName containsString:@"Medusa"])
+            return YES;
+        SEL nameSel = sel_registerName("name");
+        if ([recognizer respondsToSelector:nameSel]) {
+            NSString *name = ((id (*)(id, SEL))objc_msgSend)(recognizer, nameSel);
+            if ([name isKindOfClass:NSString.class] &&
+                ([name containsString:@"Floating"] ||
+                 [name containsString:@"SlideOver"] ||
+                 [name containsString:@"Move"] ||
+                 [name containsString:@"Dismiss"]))
+                return YES;
+        }
+    } @catch (NSException *exception) {
+        (void)exception;
+    }
+    return NO;
+}
+
 static BOOL VZShouldEnableSystemGesture(id self, SEL selector,
                                         unsigned long long type)
 {
     if (VZSharedApplicationIsTarget() &&
-        VZSettingEnabled(@"SystemGestureSuppression")) {
+        VZSettingEnabled(@"SystemGestureSuppression") &&
+        !VZIsSlideOverVisible()) {
         static unsigned long count;
         if (count++ < 12)
             Log("suppressed an iPadOS system gesture for frontmost Virtual Mac");
@@ -188,7 +296,9 @@ static BOOL VZShouldEnableSystemGesture(id self, SEL selector,
 static BOOL VZFluidGestureShouldBegin(id self, SEL selector, id recognizer)
 {
     if (VZSharedApplicationIsTarget() &&
-        VZSettingEnabled(@"MultitaskingGestureSuppression")) {
+        VZSettingEnabled(@"MultitaskingGestureSuppression") &&
+        !VZIsSlideOverVisible() &&
+        !VZIsSlideOverGestureRecognizer(recognizer)) {
         static unsigned long count;
         if (count++ < 12)
             Log("suppressed a fluid multitasking gesture for active VM display");
@@ -202,7 +312,9 @@ static BOOL VZFluidGestureShouldReceiveTouch(id self, SEL selector,
                                               id recognizer, id touch)
 {
     if (VZSharedApplicationIsTarget() &&
-        VZSettingEnabled(@"MultitaskingGestureSuppression"))
+        VZSettingEnabled(@"MultitaskingGestureSuppression") &&
+        !VZIsSlideOverVisible() &&
+        !VZIsSlideOverGestureRecognizer(recognizer))
         return NO;
     return ((BOOL (*)(id, SEL, id, id))
         gOriginalFluidGestureShouldReceiveTouch)(
@@ -217,12 +329,144 @@ static BOOL VZFluidGestureShouldReceiveTouch(id self, SEL selector,
 // only while Virtual Mac is the frontmost app.
 static IMP gOriginalDockSetHidden;
 static IMP gOriginalDockSetAlpha;
-static IMP gOriginalAffordanceSetHidden;
-static Class gAffordanceClass;
+static IMP gOriginalAffordanceControllerSetHidden;
+static Class gDockViewClass;
+static Class gAffordanceControllerClass;
+
+typedef struct {
+    Class cls;
+    IMP origSetHidden;
+    IMP origSetAlpha;
+    IMP origLayoutSubviews;
+    IMP origDidMoveToWindow;
+    IMP origPointInside;
+} VZAffordanceViewHook;
+
+static VZAffordanceViewHook gAffordanceViewHooks[4];
+static size_t gAffordanceViewHookCount;
+static char kVZTopAffordanceHiddenKey;
+
+static Class gHomeGrabberViewClass;
+static IMP gOriginalHomeGrabberLayoutSubviews;
+static IMP gOriginalHomeGrabberDidMoveToWindow;
+static IMP gOriginalHomeGrabberSetHiddenForReason;
+static Class gBarSwipeControllerClass;
+static IMP gOriginalSetKeyboardHomeAffordanceVisible;
+static char kVZHomeGrabberHiddenKey;
+
+// Override selector strictly on targetClass without mutating a superclass
+// method (e.g. -[UIView setHidden:] / -[UIView setAlpha:]). If targetClass
+// inherits the method rather than defining its own, class_addMethod installs a
+// subclass-local override and returns YES, leaving the superclass untouched.
+static IMP VZOverrideMethodOnClass(Class targetClass, SEL selector,
+                                   IMP replacement)
+{
+    if (!targetClass)
+        return NULL;
+    Method method = class_getInstanceMethod(targetClass, selector);
+    if (!method)
+        return NULL;
+    IMP original = method_getImplementation(method);
+    const char *types = method_getTypeEncoding(method);
+    if (!class_addMethod(targetClass, selector, replacement, types))
+        original = method_setImplementation(method, replacement);
+    return original;
+}
+
+static const VZAffordanceViewHook *VZFindAffordanceViewHook(id self)
+{
+    Class cls = object_getClass(self);
+    for (size_t i = 0; i < gAffordanceViewHookCount; i++) {
+        if (cls == gAffordanceViewHooks[i].cls)
+            return &gAffordanceViewHooks[i];
+    }
+    for (size_t i = 0; i < gAffordanceViewHookCount; i++) {
+        if ([self isKindOfClass:gAffordanceViewHooks[i].cls])
+            return &gAffordanceViewHooks[i];
+    }
+    return NULL;
+}
+
+// Return YES only for the fullscreen host app's own top-center three-dots
+// affordance. A Slide Over floating window has its own top affordance bar over
+// the left or right column (or inside a *Floating* window/container) — leave
+// that visible and hit-testable so the user can drag or swipe-dismiss Slide Over.
+static BOOL VZIsFullscreenTopAffordanceView(id view)
+{
+    if (!view)
+        return NO;
+    id window = ((id (*)(id, SEL))objc_msgSend)(
+        view, sel_registerName("window"));
+    if (!window)
+        return NO;
+    NSString *windowClass = NSStringFromClass(object_getClass(window));
+    if ([windowClass containsString:@"Floating"])
+        return NO;
+    id ancestor = view;
+    for (int depth = 0; depth < 8 && ancestor; depth++) {
+        NSString *clsName = NSStringFromClass(object_getClass(ancestor));
+        if ([clsName containsString:@"Floating"])
+            return NO;
+        ancestor = ((id (*)(id, SEL))objc_msgSend)(
+            ancestor, sel_registerName("superview"));
+    }
+    CGRect windowBounds = ((CGRect (*)(id, SEL))objc_msgSend)(
+        window, sel_registerName("bounds"));
+    if (windowBounds.size.width <= 0)
+        return NO;
+    CGRect viewBounds = ((CGRect (*)(id, SEL))objc_msgSend)(
+        view, sel_registerName("bounds"));
+    CGRect inWindow = ((CGRect (*)(id, SEL, CGRect, id))objc_msgSend)(
+        view, sel_registerName("convertRect:toView:"), viewBounds, nil);
+    if (inWindow.size.width <= 0 || inWindow.size.height <= 0)
+        return NO;
+    CGFloat midX = CGRectGetMidX(inWindow);
+    CGFloat windowMidX = CGRectGetMidX(windowBounds);
+    return fabs(midX - windowMidX) < 40.0 && CGRectGetMinY(inWindow) < 40.0;
+}
+
+// Hide the iPadOS top-center multitasking "three dots" affordance whenever a
+// VM is active and frontmost — independent of MultitaskingGestureSuppression
+// so the user can allow Slide Over while keeping the macOS menu bar unobstructed.
+static BOOL VZShouldHideTopAffordanceView(id view)
+{
+    return VZSharedApplicationIsTarget() &&
+        VZIsFullscreenTopAffordanceView(view);
+}
+
+static void VZApplyTopAffordanceVisibility(id self,
+                                           const VZAffordanceViewHook *hook)
+{
+    if (!hook)
+        return;
+    if (VZShouldHideTopAffordanceView(self)) {
+        static unsigned long count;
+        if (count++ < 8)
+            Log("hid the iPadOS top multitasking affordance view");
+        objc_setAssociatedObject(self, &kVZTopAffordanceHiddenKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (hook->origSetHidden)
+            ((void (*)(id, SEL, BOOL))hook->origSetHidden)(
+                self, sel_registerName("setHidden:"), YES);
+        if (hook->origSetAlpha)
+            ((void (*)(id, SEL, double))hook->origSetAlpha)(
+                self, sel_registerName("setAlpha:"), 0.0);
+    } else if (objc_getAssociatedObject(self, &kVZTopAffordanceHiddenKey)) {
+        objc_setAssociatedObject(self, &kVZTopAffordanceHiddenKey, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (hook->origSetHidden)
+            ((void (*)(id, SEL, BOOL))hook->origSetHidden)(
+                self, sel_registerName("setHidden:"), NO);
+        if (hook->origSetAlpha)
+            ((void (*)(id, SEL, double))hook->origSetAlpha)(
+                self, sel_registerName("setAlpha:"), 1.0);
+    }
+}
 
 static void VZDockSetHidden(id self, SEL selector, BOOL hidden)
 {
-    if (VZSettingEnabled(@"SystemGestureSuppression") &&
+    if (gDockViewClass && [self isKindOfClass:gDockViewClass] &&
+        VZSettingEnabled(@"SystemGestureSuppression") &&
         VZSharedApplicationIsTarget()) {
         static unsigned long count;
         if (count++ < 8)
@@ -234,23 +478,199 @@ static void VZDockSetHidden(id self, SEL selector, BOOL hidden)
 
 static void VZDockSetAlpha(id self, SEL selector, double alpha)
 {
-    if (VZSettingEnabled(@"SystemGestureSuppression") &&
+    if (gDockViewClass && [self isKindOfClass:gDockViewClass] &&
+        VZSettingEnabled(@"SystemGestureSuppression") &&
         VZSharedApplicationIsTarget())
         alpha = 0.0;
     ((void (*)(id, SEL, double))gOriginalDockSetAlpha)(self, selector, alpha);
 }
 
-static void VZAffordanceSetHidden(id self, SEL selector, BOOL hidden)
+static void VZAffordanceControllerSetHidden(id self, SEL selector, BOOL hidden)
 {
-    if (VZSettingEnabled(@"MultitaskingGestureSuppression") &&
+    if (gAffordanceControllerClass &&
+        [self isKindOfClass:gAffordanceControllerClass] &&
         VZSharedApplicationIsTarget()) {
-        static unsigned long count;
-        if (count++ < 8)
-            Log("hid the iPadOS top multitasking affordance");
+        id view = [self respondsToSelector:sel_registerName("viewIfLoaded")]
+            ? ((id (*)(id, SEL))objc_msgSend)(
+                  self, sel_registerName("viewIfLoaded"))
+            : nil;
+        if (VZIsFullscreenTopAffordanceView(view)) {
+            static unsigned long count;
+            if (count++ < 8)
+                Log("hid the iPadOS top multitasking affordance controller");
+            hidden = YES;
+        }
+    }
+    ((void (*)(id, SEL, BOOL))gOriginalAffordanceControllerSetHidden)(
+        self, selector, hidden);
+}
+
+static void VZAffordanceViewSetHidden(id self, SEL selector, BOOL hidden)
+{
+    const VZAffordanceViewHook *hook = VZFindAffordanceViewHook(self);
+    if (!hook || !hook->origSetHidden)
+        return;
+    if (VZShouldHideTopAffordanceView(self)) {
+        objc_setAssociatedObject(self, &kVZTopAffordanceHiddenKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         hidden = YES;
     }
-    ((void (*)(id, SEL, BOOL))gOriginalAffordanceSetHidden)(
-        self, selector, hidden);
+    ((void (*)(id, SEL, BOOL))hook->origSetHidden)(self, selector, hidden);
+}
+
+static void VZAffordanceViewSetAlpha(id self, SEL selector, double alpha)
+{
+    const VZAffordanceViewHook *hook = VZFindAffordanceViewHook(self);
+    if (!hook || !hook->origSetAlpha)
+        return;
+    if (VZShouldHideTopAffordanceView(self)) {
+        objc_setAssociatedObject(self, &kVZTopAffordanceHiddenKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        alpha = 0.0;
+    }
+    ((void (*)(id, SEL, double))hook->origSetAlpha)(self, selector, alpha);
+}
+
+static void VZAffordanceViewLayoutSubviews(id self, SEL selector)
+{
+    const VZAffordanceViewHook *hook = VZFindAffordanceViewHook(self);
+    if (hook && hook->origLayoutSubviews)
+        ((void (*)(id, SEL))hook->origLayoutSubviews)(self, selector);
+    VZApplyTopAffordanceVisibility(self, hook);
+}
+
+static void VZAffordanceViewDidMoveToWindow(id self, SEL selector)
+{
+    const VZAffordanceViewHook *hook = VZFindAffordanceViewHook(self);
+    if (hook && hook->origDidMoveToWindow)
+        ((void (*)(id, SEL))hook->origDidMoveToWindow)(self, selector);
+    VZApplyTopAffordanceVisibility(self, hook);
+}
+
+static BOOL VZAffordanceViewPointInside(id self, SEL selector,
+                                        CGPoint point, id event)
+{
+    const VZAffordanceViewHook *hook = VZFindAffordanceViewHook(self);
+    if (hook && VZShouldHideTopAffordanceView(self))
+        return NO;
+    if (hook && hook->origPointInside)
+        return ((BOOL (*)(id, SEL, CGPoint, id))hook->origPointInside)(
+            self, selector, point, event);
+    return NO;
+}
+
+// Keep the fullscreen host's bottom Home Indicator hidden even during touch
+// and keyboard input (UIKit's prefersHomeIndicatorAutoHidden fades it back in
+// on every interaction). Leave Slide Over floating windows' own narrow home
+// grabbers untouched so Slide Over stays fully usable.
+static BOOL VZIsFullscreenHomeGrabberView(id view)
+{
+    if (!view || !gHomeGrabberViewClass ||
+        ![view isKindOfClass:gHomeGrabberViewClass])
+        return NO;
+    id window = ((id (*)(id, SEL))objc_msgSend)(
+        view, sel_registerName("window"));
+    if (!window)
+        return NO;
+    NSString *windowClass = NSStringFromClass(object_getClass(window));
+    if ([windowClass containsString:@"Floating"])
+        return NO;
+    id ancestor = view;
+    for (int depth = 0; depth < 8 && ancestor; depth++) {
+        NSString *clsName = NSStringFromClass(object_getClass(ancestor));
+        if ([clsName containsString:@"Floating"])
+            return NO;
+        ancestor = ((id (*)(id, SEL))objc_msgSend)(
+            ancestor, sel_registerName("superview"));
+    }
+    id screen = ((id (*)(id, SEL))objc_msgSend)(
+        window, sel_registerName("screen"));
+    CGRect screenBounds = screen
+        ? ((CGRect (*)(id, SEL))objc_msgSend)(
+              screen, sel_registerName("bounds"))
+        : ((CGRect (*)(id, SEL))objc_msgSend)(
+              window, sel_registerName("bounds"));
+    if (screenBounds.size.width <= 0)
+        return NO;
+    CGRect bounds = ((CGRect (*)(id, SEL))objc_msgSend)(
+        view, sel_registerName("bounds"));
+    return bounds.size.width >= screenBounds.size.width * 0.6;
+}
+
+static BOOL VZShouldHideHomeGrabberView(id view)
+{
+    return VZSettingEnabled(@"HomeIndicatorSuppression") &&
+        VZSharedApplicationIsTarget() &&
+        VZIsFullscreenHomeGrabberView(view);
+}
+
+// SBHomeGrabberView explicitly NSAsserts if -[SBHomeGrabberView setHidden:]
+// is called directly. Manipulate its CALayer opacity (and hook its sanctioned
+// setHidden:forReason:withAnimationSettings:) instead so SpringBoard can never
+// abort on an assertion.
+static void VZApplyHomeGrabberVisibility(id self)
+{
+    @try {
+        id layer = [self respondsToSelector:sel_registerName("layer")]
+            ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("layer"))
+            : nil;
+        if (!layer)
+            return;
+        if (VZShouldHideHomeGrabberView(self)) {
+            static unsigned long count;
+            if (count++ < 8)
+                Log("hid the iPadOS Home Indicator for frontmost Virtual Mac");
+            objc_setAssociatedObject(self, &kVZHomeGrabberHiddenKey, @YES,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ((void (*)(id, SEL, float))objc_msgSend)(
+                layer, sel_registerName("setOpacity:"), 0.0f);
+        } else if (objc_getAssociatedObject(self, &kVZHomeGrabberHiddenKey)) {
+            objc_setAssociatedObject(self, &kVZHomeGrabberHiddenKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ((void (*)(id, SEL, float))objc_msgSend)(
+                layer, sel_registerName("setOpacity:"), 1.0f);
+        }
+    } @catch (NSException *exception) {
+        (void)exception;
+    }
+}
+
+static void VZHomeGrabberSetHiddenForReason(id self, SEL selector, BOOL hidden,
+                                            id reason, id settings)
+{
+    if (VZShouldHideHomeGrabberView(self))
+        hidden = YES;
+    ((void (*)(id, SEL, BOOL, id, id))gOriginalHomeGrabberSetHiddenForReason)(
+        self, selector, hidden, reason, settings);
+    VZApplyHomeGrabberVisibility(self);
+}
+
+static void VZHomeGrabberLayoutSubviews(id self, SEL selector)
+{
+    if (gOriginalHomeGrabberLayoutSubviews)
+        ((void (*)(id, SEL))gOriginalHomeGrabberLayoutSubviews)(self, selector);
+    VZApplyHomeGrabberVisibility(self);
+}
+
+static void VZHomeGrabberDidMoveToWindow(id self, SEL selector)
+{
+    if (gOriginalHomeGrabberDidMoveToWindow)
+        ((void (*)(id, SEL))gOriginalHomeGrabberDidMoveToWindow)(
+            self, selector);
+    VZApplyHomeGrabberVisibility(self);
+}
+
+static void VZSetKeyboardHomeAffordanceVisible(id self, SEL selector,
+                                               BOOL visible)
+{
+    if (gBarSwipeControllerClass &&
+        [self isKindOfClass:gBarSwipeControllerClass] &&
+        VZSettingEnabled(@"HomeIndicatorSuppression") &&
+        VZSharedApplicationIsTarget()) {
+        visible = NO;
+    }
+    ((void (*)(id, SEL, BOOL))gOriginalSetKeyboardHomeAffordanceVisible)(
+        self, selector, visible);
 }
 
 // One-shot diagnostic. The affordance and Dock classes are private and can
@@ -738,51 +1158,105 @@ static void VZInstallKeyboardPassthrough(void)
 
     // Pointer rest on the bottom edge reveals SpringBoard's Dock, which pushes
     // the guest display out of the way. Hide it while the VM owns the screen.
+    // Use VZOverrideMethodOnClass so inherited -[UIView setHidden:] / setAlpha:
+    // implementations are never mutated globally across SpringBoard.
     Class dockView = objc_getClass("SBDockView");
-    Method dockHideMethod = dockView
-        ? class_getInstanceMethod(dockView, sel_registerName("setHidden:"))
-        : NULL;
-    if (dockHideMethod)
-        gOriginalDockSetHidden = method_setImplementation(
-            dockHideMethod, (IMP)VZDockSetHidden);
-    Method dockAlphaMethod = dockView
-        ? class_getInstanceMethod(dockView, sel_registerName("setAlpha:"))
-        : NULL;
-    if (dockAlphaMethod)
-        gOriginalDockSetAlpha = method_setImplementation(
-            dockAlphaMethod, (IMP)VZDockSetAlpha);
-    if (dockHideMethod)
+    gDockViewClass = dockView;
+    gOriginalDockSetHidden = VZOverrideMethodOnClass(
+        dockView, sel_registerName("setHidden:"), (IMP)VZDockSetHidden);
+    gOriginalDockSetAlpha = VZOverrideMethodOnClass(
+        dockView, sel_registerName("setAlpha:"), (IMP)VZDockSetAlpha);
+    if (gOriginalDockSetHidden)
         Log("installed iPadOS Dock hover suppression");
     else
         Log("SBDockView setHidden: unavailable");
 
-    // The top multitasking affordance ("three dots") is a different private
-    // class on different iPadOS builds; take the first one that exists.
-    const char *affordanceClasses[] = {
-        "SBTopAffordanceViewController",
+    // Hide the top multitasking "three dots" affordance while a VM is active
+    // without requiring UIRequiresFullScreen (so Slide Over remains usable).
+    Class affordanceController = objc_getClass("SBTopAffordanceViewController");
+    if (affordanceController) {
+        IMP original = VZOverrideMethodOnClass(
+            affordanceController, sel_registerName("setHidden:"),
+            (IMP)VZAffordanceControllerSetHidden);
+        if (original) {
+            gOriginalAffordanceControllerSetHidden = original;
+            gAffordanceControllerClass = affordanceController;
+            Log("installed top affordance suppression on SBTopAffordanceViewController");
+        }
+    }
+
+    const char *affordanceViewClasses[] = {
+        "_SBTopAffordanceView",
+        "SBTopAffordanceDotsView",
         "SBTopAffordanceView",
         "SBMultitaskingAffordanceView",
         "SBMedusaAffordanceView",
         "SBContinuousExposeAffordanceView",
     };
     for (size_t index = 0;
-         index < sizeof(affordanceClasses) / sizeof(affordanceClasses[0]);
+         index < sizeof(affordanceViewClasses) / sizeof(affordanceViewClasses[0]) &&
+         gAffordanceViewHookCount <
+             sizeof(gAffordanceViewHooks) / sizeof(gAffordanceViewHooks[0]);
          index++) {
-        Class candidate = objc_getClass(affordanceClasses[index]);
-        Method method = candidate
-            ? class_getInstanceMethod(candidate, sel_registerName("setHidden:"))
-            : NULL;
-        if (!method)
+        Class candidate = objc_getClass(affordanceViewClasses[index]);
+        if (!candidate)
             continue;
-        gOriginalAffordanceSetHidden = method_setImplementation(
-            method, (IMP)VZAffordanceSetHidden);
-        gAffordanceClass = candidate;
-        LogFormat(@"installed top affordance suppression on %s",
-                  affordanceClasses[index]);
-        break;
+        VZAffordanceViewHook *hook =
+            &gAffordanceViewHooks[gAffordanceViewHookCount];
+        hook->cls = candidate;
+        hook->origSetHidden = VZOverrideMethodOnClass(
+            candidate, sel_registerName("setHidden:"),
+            (IMP)VZAffordanceViewSetHidden);
+        hook->origSetAlpha = VZOverrideMethodOnClass(
+            candidate, sel_registerName("setAlpha:"),
+            (IMP)VZAffordanceViewSetAlpha);
+        hook->origLayoutSubviews = VZOverrideMethodOnClass(
+            candidate, sel_registerName("layoutSubviews"),
+            (IMP)VZAffordanceViewLayoutSubviews);
+        hook->origDidMoveToWindow = VZOverrideMethodOnClass(
+            candidate, sel_registerName("didMoveToWindow"),
+            (IMP)VZAffordanceViewDidMoveToWindow);
+        hook->origPointInside = VZOverrideMethodOnClass(
+            candidate, sel_registerName("pointInside:withEvent:"),
+            (IMP)VZAffordanceViewPointInside);
+        gAffordanceViewHookCount++;
+        LogFormat(@"installed top affordance view suppression on %s",
+                  affordanceViewClasses[index]);
     }
-    if (!gAffordanceClass)
+    if (!gAffordanceControllerClass && gAffordanceViewHookCount == 0)
         Log("no top affordance class matched; see the probe output");
+
+    // Suppress the visual Home Indicator pill on touch/keyboard when
+    // HomeIndicatorSuppression is enabled, without calling setHidden: (which
+    // asserts on SBHomeGrabberView), without blocking home swipe gestures, and
+    // without hiding Slide Over windows' own bottom grabbers.
+    Class homeGrabber = objc_getClass("SBHomeGrabberView");
+    if (homeGrabber) {
+        gHomeGrabberViewClass = homeGrabber;
+        gOriginalHomeGrabberLayoutSubviews = VZOverrideMethodOnClass(
+            homeGrabber, sel_registerName("layoutSubviews"),
+            (IMP)VZHomeGrabberLayoutSubviews);
+        gOriginalHomeGrabberDidMoveToWindow = VZOverrideMethodOnClass(
+            homeGrabber, sel_registerName("didMoveToWindow"),
+            (IMP)VZHomeGrabberDidMoveToWindow);
+        gOriginalHomeGrabberSetHiddenForReason = VZOverrideMethodOnClass(
+            homeGrabber,
+            sel_registerName("setHidden:forReason:withAnimationSettings:"),
+            (IMP)VZHomeGrabberSetHiddenForReason);
+        Log("installed iPadOS Home Indicator suppression on SBHomeGrabberView");
+    }
+    Class barSwipeController = objc_getClass("SBBarSwipeAffordanceController");
+    if (barSwipeController) {
+        IMP original = VZOverrideMethodOnClass(
+            barSwipeController,
+            sel_registerName("_setKeyboardHomeAffordanceVisible:"),
+            (IMP)VZSetKeyboardHomeAffordanceVisible);
+        if (original) {
+            gBarSwipeControllerClass = barSwipeController;
+            gOriginalSetKeyboardHomeAffordanceVisible = original;
+            Log("installed keyboard Home Indicator suppression on SBBarSwipeAffordanceController");
+        }
+    }
 
     VZScheduleSystemUIProbe();
 

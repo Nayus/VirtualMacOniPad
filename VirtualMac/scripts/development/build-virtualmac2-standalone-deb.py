@@ -129,27 +129,28 @@ def stage_app(source, binaries, destination, version, build):
     if info.get("CFBundleIdentifier") != "com.mac.virtual.v2" or info.get("VirtualMacRuntimeRoot") != RUNTIME:
         raise ValueError("Input app is not the Virtual Mac 2 bundle")
     upstream = info["CFBundleShortVersionString"]
+    display_name = info["CFBundleDisplayName"].replace(upstream, "").strip()
     info.update(
         CFBundleShortVersionString=version,
         CFBundleVersion=build,
-        CFBundleDisplayName=info["CFBundleDisplayName"].replace(upstream, version),
+        CFBundleDisplayName=display_name,
+        CFBundleName=display_name,
         NSBluetoothAlwaysUsageDescription="Control the iPad Bluetooth radio from the macOS virtual machine.",
         NSBluetoothPeripheralUsageDescription="Control the iPad Bluetooth radio from the macOS virtual machine.",
         UIBackgroundModes=["audio"],
-        UIRequiresFullScreen=True,
     )
     for stale_key in ("NSLocationWhenInUseUsageDescription",
                       "NSLocationAlwaysAndWhenInUseUsageDescription",
                       "NSLocationAlwaysUsageDescription"):
         info.pop(stale_key, None)
     info_path.write_bytes(plistlib.dumps(info))
-    # Localized names carry the version too, for example "虚拟Mac 2.0.0beta1".
+    # Strip the version suffix from localized names so the Home Screen shows e.g. "虚拟Mac".
     for strings in destination.glob("*.lproj/InfoPlist.strings"):
         raw = run("plutil", "-convert", "xml1", "-o", "-", str(strings), capture_output=True).stdout
         localized = plistlib.loads(raw)
         for key, value in localized.items():
             if isinstance(value, str):
-                localized[key] = value.replace(upstream, version)
+                localized[key] = value.replace(upstream, "").strip()
         strings.write_bytes(plistlib.dumps(localized, fmt=plistlib.FMT_BINARY))
     # Preserve the upstream rights and apply the merged input, IPSW import, and
     # ControlBridge rights (brightness, Wi-Fi, Bluetooth, AirDrop, TCC).

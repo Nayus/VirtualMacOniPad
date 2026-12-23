@@ -137,6 +137,8 @@ static UIPinchGestureRecognizer *gPinchRecognizer;
 static UIRotationGestureRecognizer *gRotationRecognizer;
 static UITapGestureRecognizer *gSmartMagnifyRecognizer;
 static BOOL gSoftwareKeyboardRequested;
+static CFTimeInterval gLastFiveFingerToggleTime;
+static uint64_t gFiveFingerToggleGeneration;
 static NSLayoutConstraint *gHUDHorizontalConstraint;
 static NSLayoutConstraint *gHUDVerticalConstraint;
 static IMP gOriginalFrameUpdate;
@@ -2521,7 +2523,19 @@ static void sendSoftwareKey(UIKeyboardHIDUsage usage, BOOL shifted);
 - (BOOL)resignFirstResponder
 {
     [self releaseSoftwareModifiers];
-    return [super resignFirstResponder];
+    gSoftwareKeyboardRequested = NO;
+    BOOL resigned = [super resignFirstResponder];
+    if (resigned && GCKeyboard.coalescedKeyboard) {
+        UIViewController *controller = self.window.rootViewController;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (GCKeyboard.coalescedKeyboard && !gSoftwareKeyboardRequested &&
+                controller && [controller canBecomeFirstResponder] &&
+                !controller.isFirstResponder) {
+                [controller becomeFirstResponder];
+            }
+        });
+    }
+    return resigned;
 }
 
 static void sendSoftwareKey(UIKeyboardHIDUsage usage, BOOL shifted)
@@ -3712,6 +3726,7 @@ static bool pencilVsockSend(uint8_t type, float pressure,
 - (void)activateVMDisplay:(BOOL)active;
 - (void)updateHUDVisibility;
 - (void)updateHUDPosition;
+- (void)dismissSoftwareKeyboard;
 - (UIMenu *)hudMenu;
 - (void)confirmForceShutdown;
 @end
@@ -3744,15 +3759,46 @@ static bool pencilVsockSend(uint8_t type, float pressure,
         name:UIScreenDidDisconnectNotification object:nil];
 }
 
+- (BOOL)canBecomeFirstResponder
+{
+    return self.isVMDisplayActive && gInputView && !gInputView.hidden &&
+        !self.presentedViewController;
+}
+
+- (void)dismissSoftwareKeyboard
+{
+    gSoftwareKeyboardRequested = NO;
+    if (gInputView.isFirstResponder)
+        [gInputView resignFirstResponder];
+    [self.view.window endEditing:YES];
+    if (GCKeyboard.coalescedKeyboard && self.canBecomeFirstResponder &&
+        !self.isFirstResponder) {
+        [self becomeFirstResponder];
+    }
+}
+
 - (void)peripheralChanged:(NSNotification *)notification
 {
-    (void)notification;
-    if (GCKeyboard.coalescedKeyboard && self.isVMDisplayActive &&
-        !gInputView.hidden) {
-        [gInputView becomeFirstResponder];
-        [gInputView reloadInputViews];
-    } else if (!gSoftwareKeyboardRequested) {
-        [gInputView resignFirstResponder];
+    BOOL keyboardConnected = GCKeyboard.coalescedKeyboard != nil;
+    if ([notification.name isEqualToString:GCKeyboardDidConnectNotification]) {
+        // Connecting a hardware keyboard (e.g. Magic Keyboard) must dismiss
+        // any previously-opened floating/software keyboard so iPadOS does not
+        // leave the floating keyboard pinned while a UIKeyInput view is focused.
+        gSoftwareKeyboardRequested = NO;
+        if (gInputView.isFirstResponder)
+            [gInputView resignFirstResponder];
+        [self.view.window endEditing:YES];
+    }
+    if (keyboardConnected && self.isVMDisplayActive && !gInputView.hidden) {
+        if (!gSoftwareKeyboardRequested) {
+            if (gInputView.isFirstResponder)
+                [gInputView resignFirstResponder];
+            if (!self.isFirstResponder && self.canBecomeFirstResponder)
+                [self becomeFirstResponder];
+        }
+    } else if (!keyboardConnected && !gSoftwareKeyboardRequested) {
+        if (gInputView.isFirstResponder)
+            [gInputView resignFirstResponder];
     }
     [self updateHUDVisibility];
     [(VZHUDView *)gHUDView refreshMenu];
@@ -3851,14 +3897,38 @@ static bool pencilVsockSend(uint8_t type, float pressure,
 - (void)hudKeyboard:(UIButton *)sender
 {
     (void)sender;
-    if (gSoftwareKeyboardRequested && gInputView.isFirstResponder) {
-        gSoftwareKeyboardRequested = NO;
-        [gInputView resignFirstResponder];
+    if (gSoftwareKeyboardRequested || gInputView.isFirstResponder) {
+        [self dismissSoftwareKeyboard];
     } else {
         gSoftwareKeyboardRequested = YES;
         [gInputView becomeFirstResponder];
         [gInputView reloadInputViews];
     }
+}
+
+- (void)handleFiveFingerKeyboardTap:(UITapGestureRecognizer *)recognizer
+{
+    if (recognizer.state != UIGestureRecognizerStateEnded)
+        return;
+    if (!self.isVMDisplayActive || !gInputView || gInputView.hidden ||
+        self.presentedViewController)
+        return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - gLastFiveFingerToggleTime < 0.40)
+        return;
+    gLastFiveFingerToggleTime = now;
+    uint64_t generation = ++gFiveFingerToggleGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(0.12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (generation != gFiveFingerToggleGeneration)
+            return;
+        if (!self.isVMDisplayActive || !gInputView || gInputView.hidden ||
+            self.presentedViewController)
+            return;
+        printf("[VirtualMac] five-finger tap toggled software keyboard\n");
+        [self hudKeyboard:nil];
+    });
 }
 
 - (UIMenu *)hudMenu
@@ -4238,6 +4308,8 @@ static void VZWriteInstallationAttempt(NSString *attemptPath, NSString *state,
         gInputView.hidden = YES;
         gSoftwareKeyboardRequested = NO;
         [gInputView resignFirstResponder];
+        [self resignFirstResponder];
+        [self.view.window endEditing:YES];
         gCursorView.hidden = YES;
         [self activateVMDisplay:NO];
     };
@@ -4370,8 +4442,11 @@ static void VZWriteInstallationAttempt(NSString *attemptPath, NSString *state,
                 gCursorView.hidden = gCursorSuppressedForDirectTouch;
         } completion:nil];
     [self activateVMDisplay:YES];
-    if (GCKeyboard.coalescedKeyboard)
-        [gInputView becomeFirstResponder];
+    if (GCKeyboard.coalescedKeyboard && !gSoftwareKeyboardRequested) {
+        if (gInputView.isFirstResponder)
+            [gInputView resignFirstResponder];
+        [self becomeFirstResponder];
+    }
 }
 
 - (void)vmLibraryForceShutdownActiveVM:
@@ -6205,10 +6280,21 @@ static void activateFramebuffer(void) {
         ((void(*)(id, SEL))objc_msgSend)(view, S("viewDidMoveToWindow"));
     if ([view respondsToSelector:S("layout")])
         ((void(*)(id, SEL))objc_msgSend)(view, S("layout"));
-    BOOL inputFocused = GCKeyboard.coalescedKeyboard
-        ? [gInputView becomeFirstResponder] : gInputView.isFirstResponder;
-    printf("[VirtualMac] input focus after-start requested=%d active=%d window=%p\n",
-           inputFocused, [gInputView isFirstResponder], gInputView.window);
+    VZViewController *controller =
+        (VZViewController *)gInputView.window.rootViewController;
+    BOOL inputFocused = NO;
+    if (GCKeyboard.coalescedKeyboard && !gSoftwareKeyboardRequested) {
+        if (gInputView.isFirstResponder)
+            [gInputView resignFirstResponder];
+        [gInputView.window endEditing:YES];
+        inputFocused = controller ? [controller becomeFirstResponder] : NO;
+    } else {
+        inputFocused = gInputView.isFirstResponder ||
+            (controller ? controller.isFirstResponder : NO);
+    }
+    printf("[VirtualMac] input focus after-start requested=%d active=%d vc=%d window=%p\n",
+           inputFocused, [gInputView isFirstResponder],
+           controller ? [controller isFirstResponder] : 0, gInputView.window);
     scheduleInputSelfTest();
     startInputCommandPolling();
     logFramebufferState(view, framebuffer, "activated");
@@ -6830,6 +6916,18 @@ static void disconnectExternalDisplay(void) {
         smartMagnify.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
     }
     [inputView addGestureRecognizer:smartMagnify];
+    UITapGestureRecognizer *fiveFingerKeyboardTap =
+        [[[UITapGestureRecognizer alloc]
+            initWithTarget:controller
+                    action:@selector(handleFiveFingerKeyboardTap:)]
+            autorelease];
+    fiveFingerKeyboardTap.numberOfTouchesRequired = 5;
+    fiveFingerKeyboardTap.numberOfTapsRequired = 1;
+    fiveFingerKeyboardTap.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    fiveFingerKeyboardTap.cancelsTouchesInView = YES;
+    fiveFingerKeyboardTap.delaysTouchesBegan = NO;
+    fiveFingerKeyboardTap.delaysTouchesEnded = YES;
+    [inputView addGestureRecognizer:fiveFingerKeyboardTap];
     applyTouchScreenGestureRouting();
     [controller.view addSubview:inputView];
 
@@ -6991,8 +7089,12 @@ static void disconnectExternalDisplay(void) {
             if ([interaction respondsToSelector:@selector(invalidate)])
                 [interaction invalidate];
         VZViewController *controller = (id)self.window.rootViewController;
-        if (controller.isVMDisplayActive && GCKeyboard.coalescedKeyboard)
-            [gInputView becomeFirstResponder];
+        if (controller.isVMDisplayActive && GCKeyboard.coalescedKeyboard &&
+            !gSoftwareKeyboardRequested) {
+            if (gInputView.isFirstResponder)
+                [gInputView resignFirstResponder];
+            [controller becomeFirstResponder];
+        }
     }
 }
 
@@ -7028,8 +7130,9 @@ static void disconnectExternalDisplay(void) {
         return gInputView && [gInputView becomeFirstResponder];
     }
     if ([action isEqualToString:@"keyboard-hide"]) {
-        gSoftwareKeyboardRequested = NO;
-        return gInputView && [gInputView resignFirstResponder];
+        VZViewController *controller = (id)self.window.rootViewController;
+        [controller dismissSoftwareKeyboard];
+        return gInputView != nil;
     }
     VZVMLibraryViewController *library = [self libraryController];
     if ([action isEqualToString:@"new"])
