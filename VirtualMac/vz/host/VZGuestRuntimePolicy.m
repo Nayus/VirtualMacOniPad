@@ -682,6 +682,7 @@ static BOOL PatchRuntimePolicy(VZGDBRemote *remote, uint64_t pc,
         [tokens addObject:token];
     }
     [tokens addObject:@"-arm64e_preview_abi"];
+    [tokens addObject:@"amfi_get_out_of_my_way=0x1"];
     NSData *updated = [[tokens componentsJoinedByString:@" "]
         dataUsingEncoding:NSUTF8StringEncoding];
     NSMutableData *terminated = [NSMutableData dataWithData:updated];

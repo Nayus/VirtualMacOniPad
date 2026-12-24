@@ -670,6 +670,148 @@ hook_ak_device_is_vm(id self, SEL _cmd)
     return fn != NULL ? fn(self, _cmd) : NO;
 }
 
+/* --- AKNativeAnisetteService macOS 27 traffic-queue ADI & attestation hooks --- */
+
+static id (*orig_nat_tq_anisette_last)(id, SEL, NSError *__autoreleasing *);
+static id
+hook_nat_tq_anisette_last(id self, SEL _cmd, NSError *__autoreleasing *error)
+{
+    char url[256];
+    if (unixnu_read_anisette_url(url, sizeof(url))) {
+        id data = unixnu_build_ak_anisette_data(unixnu_fetch_anisette_headers());
+        if (data != nil) {
+            if (error != NULL) *error = nil;
+            return data;
+        }
+    }
+    id (*fn)(id, SEL, NSError *__autoreleasing *) =
+        __atomic_load_n(&orig_nat_tq_anisette_last, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd, error) : nil;
+}
+
+static id (*orig_nat_tq_anisette_dsid)(id, SEL, uint64_t, NSError *__autoreleasing *);
+static id
+hook_nat_tq_anisette_dsid(id self, SEL _cmd, uint64_t dsid, NSError *__autoreleasing *error)
+{
+    char url[256];
+    if (unixnu_read_anisette_url(url, sizeof(url))) {
+        id data = unixnu_build_ak_anisette_data(unixnu_fetch_anisette_headers());
+        if (data != nil) {
+            if (error != NULL) *error = nil;
+            return data;
+        }
+    }
+    id (*fn)(id, SEL, uint64_t, NSError *__autoreleasing *) =
+        __atomic_load_n(&orig_nat_tq_anisette_dsid, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd, dsid, error) : nil;
+}
+
+static void (*orig_nat_tq_prov)(id, SEL, void (^)(BOOL, NSError *));
+static void
+hook_nat_tq_prov(id self, SEL _cmd, void (^completion)(BOOL, NSError *))
+{
+    char url[256];
+    if (completion != nil && unixnu_read_anisette_url(url, sizeof(url))) {
+        void (^cb)(BOOL, NSError *) = [completion copy];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            bool ok = (unixnu_fetch_anisette_headers() != nil);
+            cb(ok ? YES : NO, nil);
+        });
+        return;
+    }
+    void (*fn)(id, SEL, void (^)(BOOL, NSError *)) =
+        __atomic_load_n(&orig_nat_tq_prov, __ATOMIC_ACQUIRE);
+    if (fn != NULL) fn(self, _cmd, completion);
+}
+
+static void (*orig_nat_tq_sync)(id, SEL, id, void (^)(BOOL, NSError *));
+static void
+hook_nat_tq_sync(id self, SEL _cmd, id simData, void (^completion)(BOOL, NSError *))
+{
+    char url[256];
+    if (completion != nil && unixnu_read_anisette_url(url, sizeof(url))) {
+        void (^cb)(BOOL, NSError *) = [completion copy];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            cb(YES, nil);
+        });
+        return;
+    }
+    void (*fn)(id, SEL, id, void (^)(BOOL, NSError *)) =
+        __atomic_load_n(&orig_nat_tq_sync, __ATOMIC_ACQUIRE);
+    if (fn != NULL) fn(self, _cmd, simData, completion);
+}
+
+static void (*orig_nat_tq_erase)(id, SEL, void (^)(BOOL, NSError *));
+static void
+hook_nat_tq_erase(id self, SEL _cmd, void (^completion)(BOOL, NSError *))
+{
+    char url[256];
+    if (completion != nil && unixnu_read_anisette_url(url, sizeof(url))) {
+        void (^cb)(BOOL, NSError *) = [completion copy];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            (void)unixnu_reprovision_anisette();
+            cb(YES, nil);
+        });
+        return;
+    }
+    void (*fn)(id, SEL, void (^)(BOOL, NSError *)) =
+        __atomic_load_n(&orig_nat_tq_erase, __ATOMIC_ACQUIRE);
+    if (fn != NULL) fn(self, _cmd, completion);
+}
+
+static void (*orig_nat_client_exempt_baa_tok)(id, SEL, void (^)(BOOL));
+static void
+hook_nat_client_exempt_baa_tok(id self, SEL _cmd, void (^completion)(BOOL))
+{
+    char url[256];
+    if (completion != nil && unixnu_read_anisette_url(url, sizeof(url))) {
+        void (^cb)(BOOL) = [completion copy];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            cb(YES);
+        });
+        return;
+    }
+    void (*fn)(id, SEL, void (^)(BOOL)) =
+        __atomic_load_n(&orig_nat_client_exempt_baa_tok, __ATOMIC_ACQUIRE);
+    if (fn != NULL) fn(self, _cmd, completion);
+}
+
+static void (*orig_ak_should_exclude_baa_req)(id, SEL, id, void (^)(BOOL));
+static void
+hook_ak_should_exclude_baa_req(id self, SEL _cmd, id reqData, void (^completion)(BOOL))
+{
+    char url[256];
+    if (unixnu_read_anisette_url(url, sizeof(url))) {
+        if (completion != nil) {
+            void (^cb)(BOOL) = [completion copy];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                cb(YES);
+            });
+        }
+        return;
+    }
+    void (*fn)(id, SEL, id, void (^)(BOOL)) =
+        __atomic_load_n(&orig_ak_should_exclude_baa_req, __ATOMIC_ACQUIRE);
+    if (fn != NULL) {
+        fn(self, _cmd, reqData, completion);
+    }
+}
+
+static id (*orig_svc_anisette_sync)(id, SEL, id, BOOL);
+static id
+hook_svc_anisette_sync(id self, SEL _cmd, id device, BOOL prov)
+{
+    char url[256];
+    if (unixnu_read_anisette_url(url, sizeof(url))) {
+        id data = unixnu_build_ak_anisette_data(unixnu_fetch_anisette_headers());
+        if (data != nil) {
+            return data;
+        }
+    }
+    id (*fn)(id, SEL, id, BOOL) = __atomic_load_n(&orig_svc_anisette_sync, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd, device, prov) : nil;
+}
+
 static void (*orig_ak_should_exclude_baa)(id, SEL, id, id, void (^)(BOOL, NSError *));
 static void
 hook_ak_should_exclude_baa(id self, SEL _cmd, id procName, id hostName, void (^completion)(BOOL, NSError *))
@@ -1524,6 +1666,25 @@ install_auth_hooks(void)
                                 false, (IMP)hook_nat_erase, (IMP *)&orig_nat_erase);
     (void)unixnu_swizzle_method("AKNativeAnisetteService", "_isProcessExemptedFromVMBAA",
                                 false, (IMP)hook_nat_vm_baa_exempt, (IMP *)&orig_nat_vm_baa_exempt);
+    (void)unixnu_swizzle_method("AKNativeAnisetteService",
+                                "_tq_anisetteDataWithRoutingInfoForLastKnownDSIDWithError:",
+                                false, (IMP)hook_nat_tq_anisette_last, (IMP *)&orig_nat_tq_anisette_last);
+    (void)unixnu_swizzle_method("AKNativeAnisetteService",
+                                "_tq_anisetteDataForDSID:withError:",
+                                false, (IMP)hook_nat_tq_anisette_dsid, (IMP *)&orig_nat_tq_anisette_dsid);
+    (void)unixnu_swizzle_method("AKNativeAnisetteService",
+                                "_tq_provisionAnisetteWithCompletion:",
+                                false, (IMP)hook_nat_tq_prov, (IMP *)&orig_nat_tq_prov);
+    (void)unixnu_swizzle_method("AKNativeAnisetteService",
+                                "_tq_syncAnisetteWithSIMData:completion:",
+                                false, (IMP)hook_nat_tq_sync, (IMP *)&orig_nat_tq_sync);
+    (void)unixnu_swizzle_method("AKNativeAnisetteService",
+                                "_tq_eraseAnisetteWithCompletion:",
+                                false, (IMP)hook_nat_tq_erase, (IMP *)&orig_nat_tq_erase);
+    (void)unixnu_swizzle_method("AKNativeAnisetteService",
+                                "_isClientExemptedFromBAATokenWithCompletion:",
+                                false, (IMP)hook_nat_client_exempt_baa_tok,
+                                (IMP *)&orig_nat_client_exempt_baa_tok);
 
     /* BAA exemption & VM check bypass */
     (void)unixnu_swizzle_method("AKDevice", "isStrongDeviceIdentitySupported",
@@ -1533,8 +1694,15 @@ install_auth_hooks(void)
     (void)unixnu_swizzle_method("AKStrongDeviceIdentitySigner",
                                 "_shouldExcludeBAAForProcessName:requestHostName:completion:",
                                 false, (IMP)hook_ak_should_exclude_baa, (IMP *)&orig_ak_should_exclude_baa);
+    (void)unixnu_swizzle_method("AKStrongDeviceIdentitySigner",
+                                "_shouldExcludeBAAForRequestData:completion:",
+                                false, (IMP)hook_ak_should_exclude_baa_req,
+                                (IMP *)&orig_ak_should_exclude_baa_req);
 
     /* AKAnisetteProvisioningService (akd XPC delegate) */
+    (void)unixnu_swizzle_method("AKAnisetteProvisioningService",
+                                "anisetteDataForDevice:provisionIfNecessary:",
+                                false, (IMP)hook_svc_anisette_sync, (IMP *)&orig_svc_anisette_sync);
     (void)unixnu_swizzle_method("AKAnisetteProvisioningService",
                                 "fetchAnisetteDataForContext:provisionIfNecessary:withCompletion:",
                                 false, (IMP)hook_svc_fetch, (IMP *)&orig_svc_fetch);

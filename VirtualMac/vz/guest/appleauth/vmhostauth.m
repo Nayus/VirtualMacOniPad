@@ -212,7 +212,24 @@ vma_job_is_injected(const VMAJobSpec *job, uid_t uid)
     NSString *out = nil;
     int rc = vma_run(@[@"print", target], &out);
     if (rc != 0 || !out.length) return false;
-    return [out containsString:@VMA_AUTH_DYLIB];
+    /* Check the job's own loaded plist path rather than any DYLD_INSERT_LIBRARIES
+     * substring: Aqua's `inherited environment` contains libvirtualmac_apple_auth.dylib
+     * even when a GUI LaunchAgent is still running its stock /System plist. */
+    NSString *wantPath = [NSString stringWithFormat:@"path = %@", vma_override_path(job)];
+    return [out containsString:wantPath];
+}
+
+static void
+vma_wait_bootout(NSString *target)
+{
+    for (int i = 0; i < 20; i++) {
+        NSString *probe = nil;
+        if (vma_run(@[@"print", target], &probe) != 0) {
+            break;
+        }
+        usleep(200 * 1000);
+    }
+    usleep(150 * 1000);
 }
 
 static bool
@@ -277,11 +294,16 @@ vma_enable_job(const VMAJobSpec *job, uid_t uid)
 
     NSString *out = nil;
     (void)vma_run(@[@"bootout", target], &out);
-    usleep(120 * 1000);
-    int rc = vma_run(@[@"bootstrap", domain, overridePlist], &out);
-    if (rc != 0 && !job->is_daemon) {
-        rc = vma_run(@[@"asuser", [NSString stringWithFormat:@"%u", (unsigned)uid],
-                       @VMA_LAUNCHCTL, @"bootstrap", domain, overridePlist], &out);
+    vma_wait_bootout(target);
+    int rc = -1;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        rc = vma_run(@[@"bootstrap", domain, overridePlist], &out);
+        if (rc != 0 && !job->is_daemon) {
+            rc = vma_run(@[@"asuser", [NSString stringWithFormat:@"%u", (unsigned)uid],
+                           @VMA_LAUNCHCTL, @"bootstrap", domain, overridePlist], &out);
+        }
+        if (rc == 0) break;
+        usleep(350 * 1000);
     }
     if (rc != 0) {
         fprintf(stderr, "[vmhostauth] bootstrap %s failed (rc=%d): %s\n",
@@ -304,11 +326,15 @@ vma_disable_job(const VMAJobSpec *job, uid_t uid)
     NSString *target = [NSString stringWithFormat:@"%@/%s", domain, job->label];
     NSString *out = nil;
     (void)vma_run(@[@"bootout", target], &out);
-    usleep(120 * 1000);
-    int rc = vma_run(@[@"bootstrap", domain, sysPath], &out);
-    if (rc != 0 && !job->is_daemon) {
-        (void)vma_run(@[@"asuser", [NSString stringWithFormat:@"%u", (unsigned)uid],
-                        @VMA_LAUNCHCTL, @"bootstrap", domain, sysPath], &out);
+    vma_wait_bootout(target);
+    for (int attempt = 0; attempt < 3; attempt++) {
+        int rc = vma_run(@[@"bootstrap", domain, sysPath], &out);
+        if (rc != 0 && !job->is_daemon) {
+            rc = vma_run(@[@"asuser", [NSString stringWithFormat:@"%u", (unsigned)uid],
+                           @VMA_LAUNCHCTL, @"bootstrap", domain, sysPath], &out);
+        }
+        if (rc == 0) break;
+        usleep(350 * 1000);
     }
 }
 
