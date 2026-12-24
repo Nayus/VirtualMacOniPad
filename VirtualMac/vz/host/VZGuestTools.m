@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <stdarg.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -499,15 +500,97 @@ static void VZGuestToolsWriteFile(NSString *path, NSData *data,
 
 static void VZGuestToolsProvisionDesktop(NSUInteger attempt);
 
+static NSDictionary *VZGuestToolsHostHardwareInfo(void)
+{
+    char machineBuf[64] = "";
+    size_t machineLen = sizeof(machineBuf) - 1;
+    if (sysctlbyname("hw.machine", machineBuf, &machineLen, NULL, 0) != 0 ||
+        machineBuf[0] == '\0') {
+        return @{};
+    }
+    machineBuf[machineLen] = '\0';
+    NSString *machine = [NSString stringWithUTF8String:machineBuf] ?: @"";
+    if (!machine.length) return @{};
+
+    typedef struct {
+        const char *machine;
+        const char *deviceName;
+        const char *details;
+        const char *marketingName;
+        const char *chipName;
+    } VZHostDeviceSpec;
+
+    static const VZHostDeviceSpec kSpecs[] = {
+        /* M1 iPads */
+        { "iPad13,4",  "iPad Pro", "11-inch, M1",   "iPad Pro (11-inch, M1)",   "Apple M1" },
+        { "iPad13,5",  "iPad Pro", "11-inch, M1",   "iPad Pro (11-inch, M1)",   "Apple M1" },
+        { "iPad13,6",  "iPad Pro", "11-inch, M1",   "iPad Pro (11-inch, M1)",   "Apple M1" },
+        { "iPad13,7",  "iPad Pro", "11-inch, M1",   "iPad Pro (11-inch, M1)",   "Apple M1" },
+        { "iPad13,8",  "iPad Pro", "12.9-inch, M1", "iPad Pro (12.9-inch, M1)", "Apple M1" },
+        { "iPad13,9",  "iPad Pro", "12.9-inch, M1", "iPad Pro (12.9-inch, M1)", "Apple M1" },
+        { "iPad13,10", "iPad Pro", "12.9-inch, M1", "iPad Pro (12.9-inch, M1)", "Apple M1" },
+        { "iPad13,11", "iPad Pro", "12.9-inch, M1", "iPad Pro (12.9-inch, M1)", "Apple M1" },
+        { "iPad13,16", "iPad Air", "M1",            "iPad Air (M1)",            "Apple M1" },
+        { "iPad13,17", "iPad Air", "M1",            "iPad Air (M1)",            "Apple M1" },
+        /* M2 iPads */
+        { "iPad14,3",  "iPad Pro", "11-inch, M2",   "iPad Pro (11-inch, M2)",   "Apple M2" },
+        { "iPad14,4",  "iPad Pro", "11-inch, M2",   "iPad Pro (11-inch, M2)",   "Apple M2" },
+        { "iPad14,5",  "iPad Pro", "12.9-inch, M2", "iPad Pro (12.9-inch, M2)", "Apple M2" },
+        { "iPad14,6",  "iPad Pro", "12.9-inch, M2", "iPad Pro (12.9-inch, M2)", "Apple M2" },
+        { "iPad14,8",  "iPad Air", "11-inch, M2",   "iPad Air (11-inch, M2)",   "Apple M2" },
+        { "iPad14,9",  "iPad Air", "11-inch, M2",   "iPad Air (11-inch, M2)",   "Apple M2" },
+        { "iPad14,10", "iPad Air", "13-inch, M2",   "iPad Air (13-inch, M2)",   "Apple M2" },
+        { "iPad14,11", "iPad Air", "13-inch, M2",   "iPad Air (13-inch, M2)",   "Apple M2" },
+        /* M3 iPads */
+        { "iPad15,3",  "iPad Air", "11-inch, M3",   "iPad Air (11-inch, M3)",   "Apple M3" },
+        { "iPad15,4",  "iPad Air", "11-inch, M3",   "iPad Air (11-inch, M3)",   "Apple M3" },
+        { "iPad15,5",  "iPad Air", "13-inch, M3",   "iPad Air (13-inch, M3)",   "Apple M3" },
+        { "iPad15,6",  "iPad Air", "13-inch, M3",   "iPad Air (13-inch, M3)",   "Apple M3" },
+        /* M4 iPads */
+        { "iPad16,3",  "iPad Pro", "11-inch, M4",   "iPad Pro (11-inch, M4)",   "Apple M4" },
+        { "iPad16,4",  "iPad Pro", "11-inch, M4",   "iPad Pro (11-inch, M4)",   "Apple M4" },
+        { "iPad16,5",  "iPad Pro", "13-inch, M4",   "iPad Pro (13-inch, M4)",   "Apple M4" },
+        { "iPad16,6",  "iPad Pro", "13-inch, M4",   "iPad Pro (13-inch, M4)",   "Apple M4" },
+        /* M5 iPads */
+        { "iPad17,1",  "iPad Pro", "11-inch, M5",   "iPad Pro (11-inch, M5)",   "Apple M5" },
+        { "iPad17,2",  "iPad Pro", "11-inch, M5",   "iPad Pro (11-inch, M5)",   "Apple M5" },
+        { "iPad17,3",  "iPad Pro", "13-inch, M5",   "iPad Pro (13-inch, M5)",   "Apple M5" },
+        { "iPad17,4",  "iPad Pro", "13-inch, M5",   "iPad Pro (13-inch, M5)",   "Apple M5" },
+    };
+
+    NSString *deviceName = @"iPad";
+    NSString *details = machine;
+    NSString *marketingName = machine;
+    NSString *chipName = @"Apple Silicon";
+    for (size_t i = 0; i < sizeof(kSpecs) / sizeof(kSpecs[0]); i++) {
+        if (strcmp(machineBuf, kSpecs[i].machine) == 0) {
+            deviceName = [NSString stringWithUTF8String:kSpecs[i].deviceName];
+            details = [NSString stringWithUTF8String:kSpecs[i].details];
+            marketingName = [NSString stringWithUTF8String:kSpecs[i].marketingName];
+            chipName = [NSString stringWithUTF8String:kSpecs[i].chipName];
+            break;
+        }
+    }
+
+    return @{
+        @"HostMachineIdentifier": machine,
+        @"HostDeviceName": deviceName,
+        @"HostDeviceDetails": details,
+        @"HostDeviceMarketingName": marketingName,
+        @"HostChipName": chipName,
+    };
+}
+
 static NSData *VZGuestToolsConfigurationData(NSString *build)
 {
-    NSDictionary *configuration = @{
+    NSMutableDictionary *configuration = [NSMutableDictionary dictionaryWithDictionary:@{
         @"Build": build ?: @"",
         @"ReadyToken": gGuestReadyToken ?: @"",
         @"OpenGLAllowed": @(gGuestOpenGLAccelerationEnabled),
         @"OpenGLAcceleration": @(gGuestOpenGLAccelerationEnabled),
         @"ApplePencilPressureTiltEnabled": @(gGuestPencilSupportEnabled),
-    };
+    }];
+    [configuration addEntriesFromDictionary:VZGuestToolsHostHardwareInfo()];
     NSError *error = nil;
     NSData *data = [NSPropertyListSerialization
         dataWithPropertyList:configuration

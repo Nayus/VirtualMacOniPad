@@ -90,6 +90,9 @@ static const VMAJobSpec kJobs[] = {
     { "com.apple.protectedcloudstorage.protectedcloudkeysyncing",
       "/System/Library/LaunchAgents/com.apple.protectedcloudstorage.protectedcloudkeysyncing.plist",
       false, false },
+    { "com.apple.systemprofiler",
+      "/System/Library/LaunchAgents/com.apple.systemprofiler.plist",
+      false, false },
 };
 
 static bool

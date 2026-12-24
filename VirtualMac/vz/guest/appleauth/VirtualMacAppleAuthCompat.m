@@ -51,6 +51,8 @@
 
 #define UNIXNU_AUTH_STATE_DIR            "/private/var/db/virtualmac-auth"
 #define UNIXNU_AUTH_DISABLE_PATH         "/private/var/db/virtualmac-auth/disable_auth_compat"
+#define VIRTUALMAC_DEVICE_DISABLE_PATH   "/private/var/db/virtualmac-auth/disable_device_passthrough"
+#define VIRTUALMAC_HOST_CONFIG_PATH      "/Library/VirtualMac/HostConfiguration.plist"
 #define UNIXNU_AUTH_ANISETTE_URL_PATH    "/private/var/db/virtualmac-auth/anisette_url.txt"
 #define UNIXNU_AUTH_DEFAULT_ANISETTE_URL "http://127.0.0.1:6969"
 #define UNIXNU_AUTH_CDPD_GUARD_PATH      "/private/var/db/virtualmac-auth/cdpd_guard.txt"
@@ -87,6 +89,7 @@ static bool g_is_cdpd = false;
 static bool g_is_cloudd = false;
 static bool g_is_icloud_auth_client = false;
 static bool g_is_system_settings = false;
+static bool g_is_device_info_client = false;
 static bool g_needs_kc_compat = false;
 static bool g_verbose = false;
 
@@ -2366,6 +2369,7 @@ install_apsd_hooks(void)
 
 static NSDictionary *(*orig_ex_host_env)(id, SEL);
 static NSDictionary *(*orig_ex_launch_env)(id, SEL);
+static id (*orig_rbs_launch_req_init)(id, SEL, id);
 
 static NSDictionary *
 virtualmac_merge_ext_env(NSDictionary *base)
@@ -2383,6 +2387,25 @@ virtualmac_merge_ext_env(NSDictionary *base)
         merged[@"DYLD_INSERT_LIBRARIES"] = dylib;
     }
     return [merged copy];
+}
+
+static bool
+virtualmac_rbs_context_targets_settings_ext(id ctx)
+{
+    if (ctx == nil) return false;
+    NSString *bid = nil;
+    if ([ctx respondsToSelector:@selector(bundleIdentifier)]) {
+        id v = ((id (*)(id, SEL))objc_msgSend)(ctx, @selector(bundleIdentifier));
+        if ([v isKindOfClass:[NSString class]]) bid = (NSString *)v;
+    }
+    if (bid.length == 0 && [ctx respondsToSelector:@selector(identity)]) {
+        id ident = ((id (*)(id, SEL))objc_msgSend)(ctx, @selector(identity));
+        bid = [ident description];
+    }
+    if (bid.length == 0) return false;
+    return [bid containsString:@"AboutExtension"] ||
+           [bid containsString:@"AppleIDSettings"] ||
+           [bid containsString:@"SystemProfiler"];
 }
 
 static NSDictionary *
@@ -2407,6 +2430,45 @@ hook_ex_launch_env(id self, SEL _cmd)
     return virtualmac_merge_ext_env(base);
 }
 
+static id
+hook_rbs_launch_req_init(id self, SEL _cmd, id ctx)
+{
+    if (g_is_system_settings && !g_disabled && virtualmac_rbs_context_targets_settings_ext(ctx)) {
+        SEL getEnv = sel_registerName("environment");
+        SEL setEnv = sel_registerName("setEnvironment:");
+        if ([ctx respondsToSelector:setEnv]) {
+            NSDictionary *cur = [ctx respondsToSelector:getEnv]
+                ? ((NSDictionary *(*)(id, SEL))objc_msgSend)(ctx, getEnv)
+                : nil;
+            ((void (*)(id, SEL, id))objc_msgSend)(ctx, setEnv, virtualmac_merge_ext_env(cur));
+        }
+        SEL getAdd = sel_registerName("_additionalEnvironment");
+        SEL setAdd = sel_registerName("_setAdditionalEnvironment:");
+        if ([ctx respondsToSelector:setAdd]) {
+            NSDictionary *cur = [ctx respondsToSelector:getAdd]
+                ? ((NSDictionary *(*)(id, SEL))objc_msgSend)(ctx, getAdd)
+                : nil;
+            ((void (*)(id, SEL, id))objc_msgSend)(ctx, setAdd, virtualmac_merge_ext_env(cur));
+        }
+        SEL getOv = sel_registerName("extensionOverlay");
+        SEL setOv = sel_registerName("setExtensionOverlay:");
+        if ([ctx respondsToSelector:getOv] && [ctx respondsToSelector:setOv]) {
+            id ov = ((id (*)(id, SEL))objc_msgSend)(ctx, getOv);
+            if ([ov isKindOfClass:[NSDictionary class]]) {
+                NSMutableDictionary *mOv = [(NSDictionary *)ov mutableCopy];
+                NSMutableDictionary *mXpc = [mOv[@"XPCService"] isKindOfClass:[NSDictionary class]]
+                    ? [mOv[@"XPCService"] mutableCopy]
+                    : [NSMutableDictionary dictionary];
+                mXpc[@"EnvironmentVariables"] = virtualmac_merge_ext_env(mXpc[@"EnvironmentVariables"]);
+                mOv[@"XPCService"] = [mXpc copy];
+                ((void (*)(id, SEL, id))objc_msgSend)(ctx, setOv, [mOv copy]);
+            }
+        }
+    }
+    id (*fn)(id, SEL, id) = __atomic_load_n(&orig_rbs_launch_req_init, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd, ctx) : nil;
+}
+
 static void
 install_extensionkit_hooks(void)
 {
@@ -2414,6 +2476,361 @@ install_extensionkit_hooks(void)
                                 (IMP)hook_ex_host_env, (IMP *)&orig_ex_host_env);
     (void)unixnu_swizzle_method("_EXLaunchConfiguration", "additionalEnvironmentVariables", false,
                                 (IMP)hook_ex_launch_env, (IMP *)&orig_ex_launch_env);
+    (void)unixnu_swizzle_method("RBSLaunchRequest", "initWithContext:", false,
+                                (IMP)hook_rbs_launch_req_init, (IMP *)&orig_rbs_launch_req_init);
+}
+
+/* ============================================================================
+ * Module 8: Display-Layer Host iPad Identity Passthrough (About This Mac /
+ *           System Information / system_profiler / AboutExtension)
+ * ============================================================================ */
+
+static pthread_mutex_t g_devinfo_mu = PTHREAD_MUTEX_INITIALIZER;
+static bool g_devinfo_loaded = false;
+static bool g_devinfo_enabled = false;
+static char g_host_machine_id[64] = "";
+static char g_host_device_name[128] = "";
+static char g_host_device_details[128] = "";
+static char g_host_marketing_name[160] = "";
+static char g_host_chip_name[128] = "";
+
+static bool
+virtualmac_load_host_device_info(void)
+{
+    pthread_mutex_lock(&g_devinfo_mu);
+    if (g_devinfo_loaded) {
+        bool ok = g_devinfo_enabled;
+        pthread_mutex_unlock(&g_devinfo_mu);
+        return ok;
+    }
+    g_devinfo_loaded = true;
+    struct stat st;
+    if (lstat(VIRTUALMAC_DEVICE_DISABLE_PATH, &st) == 0) {
+        g_devinfo_enabled = false;
+        pthread_mutex_unlock(&g_devinfo_mu);
+        return false;
+    }
+    @autoreleasepool {
+        NSDictionary *cfg = [NSDictionary dictionaryWithContentsOfFile:@VIRTUALMAC_HOST_CONFIG_PATH];
+        if ([cfg isKindOfClass:[NSDictionary class]]) {
+            NSString *mid = cfg[@"HostMachineIdentifier"];
+            NSString *dname = cfg[@"HostDeviceName"];
+            NSString *ddet = cfg[@"HostDeviceDetails"];
+            NSString *dmkt = cfg[@"HostDeviceMarketingName"];
+            NSString *chip = cfg[@"HostChipName"];
+            if ([mid isKindOfClass:[NSString class]] && mid.length > 0)
+                strlcpy(g_host_machine_id, mid.UTF8String, sizeof(g_host_machine_id));
+            if ([dname isKindOfClass:[NSString class]] && dname.length > 0)
+                strlcpy(g_host_device_name, dname.UTF8String, sizeof(g_host_device_name));
+            if ([ddet isKindOfClass:[NSString class]] && ddet.length > 0)
+                strlcpy(g_host_device_details, ddet.UTF8String, sizeof(g_host_device_details));
+            if ([dmkt isKindOfClass:[NSString class]] && dmkt.length > 0)
+                strlcpy(g_host_marketing_name, dmkt.UTF8String, sizeof(g_host_marketing_name));
+            if ([chip isKindOfClass:[NSString class]] && chip.length > 0)
+                strlcpy(g_host_chip_name, chip.UTF8String, sizeof(g_host_chip_name));
+            g_devinfo_enabled = (g_host_chip_name[0] != '\0' ||
+                                 g_host_marketing_name[0] != '\0' ||
+                                 g_host_machine_id[0] != '\0');
+        }
+    }
+    bool ok = g_devinfo_enabled;
+    pthread_mutex_unlock(&g_devinfo_mu);
+    return ok;
+}
+
+static int
+virtualmac_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen)
+{
+    if (!g_disabled && g_is_device_info_client && name != NULL &&
+        strcmp(name, "machdep.cpu.brand_string") == 0 && newp == NULL && newlen == 0 &&
+        virtualmac_load_host_device_info() && g_host_chip_name[0] != '\0') {
+        size_t need = strlen(g_host_chip_name) + 1u;
+        if (oldlenp == NULL) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (oldp == NULL) {
+            *oldlenp = need;
+            return 0;
+        }
+        if (*oldlenp < need) {
+            *oldlenp = need;
+            errno = ENOMEM;
+            return -1;
+        }
+        memcpy(oldp, g_host_chip_name, need);
+        *oldlenp = need;
+        return 0;
+    }
+    return sysctlbyname(name, oldp, oldlenp, newp, newlen);
+}
+
+DYLD_INTERPOSE(virtualmac_sysctlbyname, sysctlbyname);
+
+static NSString *(*orig_asp_model_name)(id, SEL);
+static NSString *
+hook_asp_model_name(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_device_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_device_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_asp_model_name, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *(*orig_asp_model_string)(id, SEL);
+static NSString *
+hook_asp_model_string(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_marketing_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_marketing_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_asp_model_string, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *(*orig_asp_model_details)(id, SEL);
+static NSString *
+hook_asp_model_details(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_device_details[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_device_details];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_asp_model_details, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *(*orig_asp_processor_string)(id, SEL);
+static NSString *
+hook_asp_processor_string(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_chip_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_chip_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_asp_processor_string, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static void (*orig_asp_get_model_name)(id, SEL, void (^)(NSString *));
+static void
+hook_asp_get_model_name(id self, SEL _cmd, void (^completion)(NSString *))
+{
+    if (!g_disabled && g_is_device_info_client && completion != nil &&
+        virtualmac_load_host_device_info() && g_host_marketing_name[0] != '\0') {
+        NSString *name = [NSString stringWithUTF8String:g_host_marketing_name];
+        void (^cb)(NSString *) = [completion copy];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            cb(name);
+        });
+        return;
+    }
+    void (*fn)(id, SEL, void (^)(NSString *)) =
+        __atomic_load_n(&orig_asp_get_model_name, __ATOMIC_ACQUIRE);
+    if (fn != NULL) fn(self, _cmd, completion);
+}
+
+static id (*orig_uttype_current_device)(id, SEL);
+static _Thread_local int t_in_uttype_hook = 0;
+
+static id
+hook_uttype_current_device(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && t_in_uttype_hook == 0 &&
+        virtualmac_load_host_device_info() && g_host_machine_id[0] != '\0') {
+        t_in_uttype_hook++;
+        NSString *code = [NSString stringWithUTF8String:g_host_machine_id];
+        id result = nil;
+        SEL selNoCur = sel_registerName("_typeWithDeviceModelCodeWithoutResolvingCurrentDevice:");
+        SEL selCode = sel_registerName("_typeWithDeviceModelCode:");
+        if (code.length > 0 && [self respondsToSelector:selNoCur]) {
+            result = ((id (*)(id, SEL, id))objc_msgSend)(self, selNoCur, code);
+        } else if (code.length > 0 && [self respondsToSelector:selCode]) {
+            result = ((id (*)(id, SEL, id))objc_msgSend)(self, selCode, code);
+        }
+        t_in_uttype_hook--;
+        if (result != nil) {
+            return result;
+        }
+    }
+    id (*fn)(id, SEL) = __atomic_load_n(&orig_uttype_current_device, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSDictionary *(*orig_sp_platform_dict)(id, SEL);
+static NSDictionary *
+hook_sp_platform_dict(id self, SEL _cmd)
+{
+    NSDictionary *(*fn)(id, SEL) = __atomic_load_n(&orig_sp_platform_dict, __ATOMIC_ACQUIRE);
+    NSDictionary *base = fn != NULL ? fn(self, _cmd) : nil;
+    if (g_disabled || !g_is_device_info_client || ![base isKindOfClass:[NSDictionary class]] ||
+        !virtualmac_load_host_device_info()) {
+        return base;
+    }
+    NSMutableDictionary *m = [base mutableCopy];
+    if (g_host_marketing_name[0] != '\0') {
+        m[@"machine_name"] = [NSString stringWithUTF8String:g_host_marketing_name];
+    }
+    if (g_host_machine_id[0] != '\0') {
+        m[@"machine_model"] = [NSString stringWithUTF8String:g_host_machine_id];
+    }
+    return [m copy];
+}
+
+static NSDictionary *(*orig_sp_apple_cpu_dict)(id, SEL);
+static NSDictionary *
+hook_sp_apple_cpu_dict(id self, SEL _cmd)
+{
+    NSDictionary *(*fn)(id, SEL) = __atomic_load_n(&orig_sp_apple_cpu_dict, __ATOMIC_ACQUIRE);
+    NSDictionary *base = fn != NULL ? fn(self, _cmd) : nil;
+    if (g_disabled || !g_is_device_info_client || ![base isKindOfClass:[NSDictionary class]] ||
+        !virtualmac_load_host_device_info() || g_host_chip_name[0] == '\0') {
+        return base;
+    }
+    NSMutableDictionary *m = [base mutableCopy];
+    m[@"chip_type"] = [NSString stringWithUTF8String:g_host_chip_name];
+    return [m copy];
+}
+
+static void (*orig_sp_update_dict)(id, SEL, NSMutableDictionary *);
+static void
+hook_sp_update_dict(id self, SEL _cmd, NSMutableDictionary *dict)
+{
+    void (*fn)(id, SEL, NSMutableDictionary *) = __atomic_load_n(&orig_sp_update_dict, __ATOMIC_ACQUIRE);
+    if (fn != NULL) fn(self, _cmd, dict);
+    if (g_disabled || !g_is_device_info_client || ![dict isKindOfClass:[NSMutableDictionary class]] ||
+        !virtualmac_load_host_device_info()) {
+        return;
+    }
+    id items = dict[@"_items"];
+    if (![items isKindOfClass:[NSArray class]]) return;
+    NSMutableArray *updated = [NSMutableArray arrayWithCapacity:[(NSArray *)items count]];
+    for (id item in (NSArray *)items) {
+        if ([item isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *m = [(NSDictionary *)item mutableCopy];
+            if (g_host_marketing_name[0] != '\0')
+                m[@"machine_name"] = [NSString stringWithUTF8String:g_host_marketing_name];
+            if (g_host_machine_id[0] != '\0')
+                m[@"machine_model"] = [NSString stringWithUTF8String:g_host_machine_id];
+            if (g_host_chip_name[0] != '\0')
+                m[@"chip_type"] = [NSString stringWithUTF8String:g_host_chip_name];
+            [updated addObject:[m copy]];
+        } else {
+            [updated addObject:item];
+        }
+    }
+    dict[@"_items"] = [updated copy];
+}
+
+static NSString *(*orig_spinfo_machine_name)(id, SEL);
+static NSString *(*orig_spinfo_model_name)(id, SEL);
+static NSString *(*orig_spinfo_model_string)(id, SEL);
+static NSString *(*orig_spinfo_model_details)(id, SEL);
+static NSString *(*orig_spinfo_processor_string)(id, SEL);
+static NSString *(*orig_spvariant_cpu_name)(id, SEL);
+
+static NSString *
+hook_spinfo_machine_name(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_device_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_device_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_spinfo_machine_name, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *
+hook_spinfo_model_name(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_device_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_device_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_spinfo_model_name, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *
+hook_spinfo_model_string(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_marketing_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_marketing_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_spinfo_model_string, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *
+hook_spinfo_model_details(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_device_details[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_device_details];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_spinfo_model_details, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *
+hook_spinfo_processor_string(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_chip_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_chip_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_spinfo_processor_string, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static NSString *
+hook_spvariant_cpu_name(id self, SEL _cmd)
+{
+    if (!g_disabled && g_is_device_info_client && virtualmac_load_host_device_info() &&
+        g_host_marketing_name[0] != '\0') {
+        return [NSString stringWithUTF8String:g_host_marketing_name];
+    }
+    NSString *(*fn)(id, SEL) = __atomic_load_n(&orig_spvariant_cpu_name, __ATOMIC_ACQUIRE);
+    return fn != NULL ? fn(self, _cmd) : nil;
+}
+
+static void
+install_device_info_hooks(void)
+{
+    (void)unixnu_swizzle_method("ASPlatformInfo", "macModelName", false,
+                                (IMP)hook_asp_model_name, (IMP *)&orig_asp_model_name);
+    (void)unixnu_swizzle_method("ASPlatformInfo", "macModelString", false,
+                                (IMP)hook_asp_model_string, (IMP *)&orig_asp_model_string);
+    (void)unixnu_swizzle_method("ASPlatformInfo", "macModelDetails", false,
+                                (IMP)hook_asp_model_details, (IMP *)&orig_asp_model_details);
+    (void)unixnu_swizzle_method("ASPlatformInfo", "processorString", false,
+                                (IMP)hook_asp_processor_string, (IMP *)&orig_asp_processor_string);
+    (void)unixnu_swizzle_method("ASPlatformInfo", "getModelNameWithCompletion:", false,
+                                (IMP)hook_asp_get_model_name, (IMP *)&orig_asp_get_model_name);
+    (void)unixnu_swizzle_method("SPInfoSystem", "machineName", false,
+                                (IMP)hook_spinfo_machine_name, (IMP *)&orig_spinfo_machine_name);
+    (void)unixnu_swizzle_method("SPInfoSystem", "macModelName", false,
+                                (IMP)hook_spinfo_model_name, (IMP *)&orig_spinfo_model_name);
+    (void)unixnu_swizzle_method("SPInfoSystem", "macModelString", false,
+                                (IMP)hook_spinfo_model_string, (IMP *)&orig_spinfo_model_string);
+    (void)unixnu_swizzle_method("SPInfoSystem", "macModelDetails", false,
+                                (IMP)hook_spinfo_model_details, (IMP *)&orig_spinfo_model_details);
+    (void)unixnu_swizzle_method("SPInfoSystem", "processorString", false,
+                                (IMP)hook_spinfo_processor_string, (IMP *)&orig_spinfo_processor_string);
+    (void)unixnu_swizzle_method("SPInfoMacVariant", "cpuName", false,
+                                (IMP)hook_spvariant_cpu_name, (IMP *)&orig_spvariant_cpu_name);
+    (void)unixnu_swizzle_method("UTType", "_typeOfCurrentDevice", true,
+                                (IMP)hook_uttype_current_device, (IMP *)&orig_uttype_current_device);
+    (void)unixnu_swizzle_method("SPPlatformReporter", "platformDictionary", false,
+                                (IMP)hook_sp_platform_dict, (IMP *)&orig_sp_platform_dict);
+    (void)unixnu_swizzle_method("SPPlatformReporter", "AppleSiliconCpuDictionary", false,
+                                (IMP)hook_sp_apple_cpu_dict, (IMP *)&orig_sp_apple_cpu_dict);
+    (void)unixnu_swizzle_method("SPPlatformReporter", "updateDictionary:", false,
+                                (IMP)hook_sp_update_dict, (IMP *)&orig_sp_update_dict);
 }
 
 /* ============================================================================
@@ -2461,6 +2878,9 @@ unixnu_install_active_hooks(void)
     if (g_is_system_settings) {
         install_extensionkit_hooks();
     }
+    if (g_is_device_info_client) {
+        install_device_info_hooks();
+    }
     pthread_mutex_unlock(&g_hook_mu);
 }
 
@@ -2499,6 +2919,12 @@ unixnu_ios_auth_compat_init(void)
     g_is_cloudd = (strcmp(g_proc, "cloudd") == 0);
     g_is_system_settings = (strcmp(g_proc, "System Settings") == 0 ||
                             strcmp(g_proc, "System Preferences") == 0);
+    g_is_device_info_client = g_is_system_settings ||
+                              strcmp(g_proc, "System Information") == 0 ||
+                              strcmp(g_proc, "AboutExtension") == 0 ||
+                              strcmp(g_proc, "system_profiler") == 0 ||
+                              strcmp(g_proc, "About This Mac") == 0 ||
+                              strcmp(g_proc, "SPPlatformReporter") == 0;
     g_is_icloud_auth_client = g_is_akd ||
                               g_is_system_settings ||
                               strcmp(g_proc, "accountsd") == 0 ||
@@ -2549,7 +2975,7 @@ unixnu_ios_auth_compat_init(void)
 
     /* Return immediately for non-allowlisted processes before touching the filesystem
      * so unrelated or sandboxed apps incur zero overhead and zero sandbox probes. */
-    if (!g_needs_kc_compat && !g_is_system_settings) {
+    if (!g_needs_kc_compat && !g_is_system_settings && !g_is_device_info_client) {
         g_disabled = true;
         return;
     }
@@ -2565,9 +2991,21 @@ unixnu_ios_auth_compat_init(void)
     }
 
     unixnu_install_active_hooks();
-    if (g_is_cdpd || g_is_cloudd || g_is_apsd || g_is_icloud_auth_client || g_is_system_settings) {
+    if (g_is_cdpd || g_is_cloudd || g_is_apsd || g_is_icloud_auth_client ||
+        g_is_system_settings || g_is_device_info_client) {
         __atomic_store_n(&g_in_add_image, 1, __ATOMIC_RELEASE);
         _dyld_register_func_for_add_image(unixnu_image_added);
         __atomic_store_n(&g_in_add_image, 0, __ATOMIC_RELEASE);
+    }
+    if (g_is_device_info_client) {
+        /* NSBundleDidLoadNotification fires AFTER libobjc registers classes
+         * in dynamically loaded bundles such as SPPlatformReporter.spreporter. */
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSBundleDidLoadNotification
+                                                          object:nil
+                                                           queue:nil
+                                                      usingBlock:^(NSNotification *note) {
+            (void)note;
+            unixnu_install_active_hooks();
+        }];
     }
 }
