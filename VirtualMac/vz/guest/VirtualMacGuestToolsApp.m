@@ -309,10 +309,20 @@ static NSString *VML(NSString *key)
             stringByAppendingPathComponent:@"OpenGLPVGCompat.dylib"]];
     NSString *library = [VMLibrary
         stringByAppendingPathComponent:@"OpenGLPVGCompat.dylib"];
+    NSString *appleAuthLibrary = [VMLibrary
+        stringByAppendingPathComponent:@"AppleAuth/libvirtualmac_apple_auth.dylib"];
+    BOOL appleAuthEnabled = [self securityPolicySupportsOpenGL] &&
+        [NSFileManager.defaultManager fileExistsAtPath:appleAuthLibrary] &&
+        ![NSFileManager.defaultManager fileExistsAtPath:
+            @"/private/var/db/virtualmac-auth/disable_auth_compat"];
+    NSMutableArray *insertLibraries = [NSMutableArray arrayWithCapacity:2];
+    if (enabled) [insertLibraries addObject:library];
+    if (appleAuthEnabled) [insertLibraries addObject:appleAuthLibrary];
     // This changes only the requested Aqua environment variable and leaves
     // unrelated values intact.
     [self setEnvironmentVariable:@"DYLD_INSERT_LIBRARIES"
-        value:enabled ? library : nil];
+        value:insertLibraries.count
+            ? [insertLibraries componentsJoinedByString:@":"] : nil];
     // loginwindow can restore applications before an ordinary LaunchAgent is
     // scheduled, so those processes cannot inherit a value published by this
     // menu extra. While acceleration is enabled, turn off saved-application

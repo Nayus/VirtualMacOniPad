@@ -5,6 +5,7 @@ __pycache__/
 build/
 artifacts/
 output/
+.cache/
 .upstream-debs/
 DerivedData/
 DeviceDiagnostics/

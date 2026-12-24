@@ -626,13 +626,22 @@ static void VZGuestToolsUninstall(void)
              "2>/dev/null || true; "
          "/bin/launchctl bootout system/com.mac.virtual.controlbridge "
              "2>/dev/null || true; "
+         "if test -x /Library/VirtualMac/AppleAuth/vmhostauth; then "
+             "/Library/VirtualMac/AppleAuth/vmhostauth disable "
+             "2>/dev/null || true; fi; "
+         "/bin/launchctl bootout system/com.mac.virtual.appleauth "
+             "2>/dev/null || true; "
+         "/bin/launchctl bootout system/com.mac.virtual.anisetted "
+             "2>/dev/null || true; "
          "/bin/launchctl bootout "
              "gui/$uid/com.mac.virtual.controlbridge.panel 2>/dev/null || true; "
          "/bin/rm -f /Library/LaunchDaemons/"
              "com.mac.virtual.controlbridge.plist "
+             "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist "
+             "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist "
              "/Library/LaunchAgents/"
              "com.mac.virtual.controlbridge.panel.plist "
-             "/usr/local/bin/vmhostctl; "
+             "/usr/local/bin/vmhostctl /usr/local/bin/vmhostauth; "
          "/bin/launchctl unsetenv DYLD_INSERT_LIBRARIES "
              "2>/dev/null || true; "
          "/bin/launchctl asuser \"$uid\" /bin/launchctl unsetenv "
@@ -947,6 +956,69 @@ static void VZGuestToolsInstallPayload(uint64_t generation,
                         "/Library/VirtualMac/ControlBridge/nativecc/"
                         "vmhostcc 2>&1 || echo NATIVECC_CLI_VERIFY_FAILED; "
                         "fi; "
+                     // Apple ID / iCloud / APNs / IDS compatibility suite
+                     // (loopback Anisette-v3 daemon + universal compat dylibs
+                     // + root launchd override helper). Non-fatal so a missing
+                     // payload never aborts core Guest Tools install.
+                     "if test -f "
+                        "/tmp/VirtualMacGuestToolsPayload/Library/VirtualMac/"
+                        "AppleAuth/libvirtualmac_apple_auth.dylib; then "
+                        "/bin/launchctl bootout "
+                        "system/com.mac.virtual.appleauth 2>/dev/null || true; "
+                        "/bin/launchctl bootout "
+                        "system/com.mac.virtual.anisetted 2>/dev/null || true; "
+                        "/bin/mkdir -p /Library/VirtualMac/AppleAuth "
+                        "/private/var/db/virtualmac-auth; "
+                        "/bin/cp -f "
+                        "/tmp/VirtualMacGuestToolsPayload/Library/VirtualMac/"
+                        "AppleAuth/vmhostanisetted "
+                        "/tmp/VirtualMacGuestToolsPayload/Library/VirtualMac/"
+                        "AppleAuth/libvirtualmac_apple_auth.dylib "
+                        "/tmp/VirtualMacGuestToolsPayload/Library/VirtualMac/"
+                        "AppleAuth/libvirtualmac_ids_compat.dylib "
+                        "/tmp/VirtualMacGuestToolsPayload/Library/VirtualMac/"
+                        "AppleAuth/vmhostauth "
+                        "/Library/VirtualMac/AppleAuth/; "
+                        "/usr/sbin/chown -R root:wheel "
+                        "/Library/VirtualMac/AppleAuth "
+                        "/private/var/db/virtualmac-auth; "
+                        "/bin/chmod 755 /Library/VirtualMac/AppleAuth "
+                        "/Library/VirtualMac/AppleAuth/vmhostanisetted "
+                        "/Library/VirtualMac/AppleAuth/libvirtualmac_apple_auth.dylib "
+                        "/Library/VirtualMac/AppleAuth/libvirtualmac_ids_compat.dylib "
+                        "/Library/VirtualMac/AppleAuth/vmhostauth; "
+                        "/bin/ln -sf /Library/VirtualMac/AppleAuth/vmhostauth "
+                        "/usr/local/bin/vmhostauth; "
+                        "/bin/cp -f "
+                        "/tmp/VirtualMacGuestToolsPayload/Library/LaunchDaemons/"
+                        "com.mac.virtual.anisetted.plist "
+                        "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist.new; "
+                        "/bin/cp -f "
+                        "/tmp/VirtualMacGuestToolsPayload/Library/LaunchDaemons/"
+                        "com.mac.virtual.appleauth.plist "
+                        "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist.new; "
+                        "/usr/sbin/chown root:wheel "
+                        "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist.new "
+                        "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist.new; "
+                        "/bin/chmod 644 "
+                        "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist.new "
+                        "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist.new; "
+                        "/bin/mv -f "
+                        "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist.new "
+                        "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist; "
+                        "/bin/mv -f "
+                        "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist.new "
+                        "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist; "
+                        "/usr/bin/xattr -cr /Library/VirtualMac/AppleAuth "
+                        "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist "
+                        "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist; "
+                        "/bin/launchctl bootstrap system "
+                        "/Library/LaunchDaemons/com.mac.virtual.anisetted.plist "
+                        "2>&1 || true; "
+                        "/bin/launchctl bootstrap system "
+                        "/Library/LaunchDaemons/com.mac.virtual.appleauth.plist "
+                        "2>&1 || true; "
+                        "fi; "
                      // The 16.31 fork left an AccountBridge daemon behind
                      // whose guest_system_control binary no longer exists.
                      // Remove it so launchd stops retrying it every 10s.
@@ -1155,11 +1227,14 @@ BOOL VZGuestToolsConfigureBootArguments(id auxiliaryStorage,
     NSMutableArray *tokens = [NSMutableArray array];
     for (NSString *token in [arguments componentsSeparatedByCharactersInSet:
         NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
-        if (token.length && ![token isEqualToString:@"-arm64e_preview_abi"])
+        if (token.length && ![token isEqualToString:@"-arm64e_preview_abi"] &&
+            ![token isEqualToString:@"amfi_get_out_of_my_way=0x1"])
             [tokens addObject:token];
     }
-    if (openGLAccelerationEnabled)
+    if (openGLAccelerationEnabled) {
         [tokens addObject:@"-arm64e_preview_abi"];
+        [tokens addObject:@"amfi_get_out_of_my_way=0x1"];
+    }
     NSString *updated = [tokens componentsJoinedByString:@" "];
     BOOL result = YES;
     if (![updated isEqualToString:arguments]) {

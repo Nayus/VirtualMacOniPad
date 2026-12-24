@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.mac.virtual.anisetted</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/VirtualMac/AppleAuth/vmhostanisetted</string>
+		<string>--port</string>
+		<string>6969</string>
+		<string>--state-dir</string>
+		<string>/private/var/db/virtualmac-auth/adi</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>RW_ANI_HOST</key>
+		<string>127.0.0.1</string>
+		<key>RW_ANI_PORT</key>
+		<string>6969</string>
+		<key>RW_ANI_STATE_DIR</key>
+		<string>/private/var/db/virtualmac-auth/adi</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>PathState</key>
+		<dict>
+			<key>/private/var/db/virtualmac-auth/disable_auth_compat</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>StandardOutPath</key>
+	<string>/tmp/virtualmac-anisetted.log</string>
+	<key>StandardErrorPath</key>
+	<string>/tmp/virtualmac-anisetted.log</string>
+</dict>
+</plist>

@@ -47,6 +47,21 @@ else
     echo "WARNING: optional nativecc hook failed to build on this SDK; continuing without nativecc (ControlBridge clipboard & panel are unaffected)." >&2
 fi
 
+# Apple ID / iCloud / APNs / IDS compatibility suite (loopback Anisette daemon
+# + universal compat dylibs + root launchd override helper).
+APPLEAUTH_OUT="$OUT/appleauth"
+APPLEAUTH_BUILT=0
+rm -rf "$APPLEAUTH_OUT"
+if python3 "$VZ_REPO_ROOT/vz/guest/appleauth/build.py" --output "$APPLEAUTH_OUT"; then
+    need_file "$APPLEAUTH_OUT/vmhostanisetted"
+    need_file "$APPLEAUTH_OUT/libvirtualmac_apple_auth.dylib"
+    need_file "$APPLEAUTH_OUT/libvirtualmac_ids_compat.dylib"
+    need_file "$APPLEAUTH_OUT/vmhostauth"
+    APPLEAUTH_BUILT=1
+else
+    echo "WARNING: optional appleauth suite failed to build; continuing without Apple ID compatibility payload." >&2
+fi
+
 rm -rf "$APP" "$OUT/VirtualMac.iconset" "$OUT/payload" "$SYMBOL_CATALOG"
 rm -f "$OUT/VirtualMacGuestTools.arm64" \
     "$OUT/VirtualMacGuestTools.x86_64" \
@@ -137,6 +152,17 @@ if [[ "$NATIVECC_BUILT" == 1 ]]; then
         "$PAYLOAD/Library/VirtualMac/ControlBridge/nativecc/"
     cp "$VZ_REPO_ROOT/vz/guest/controlbridge/nativecc/README.md" \
         "$PAYLOAD/Library/VirtualMac/ControlBridge/nativecc/README.md"
+fi
+if [[ "$APPLEAUTH_BUILT" == 1 ]]; then
+    mkdir -p "$PAYLOAD/Library/VirtualMac/AppleAuth"
+    cp "$APPLEAUTH_OUT/vmhostanisetted" \
+        "$APPLEAUTH_OUT/libvirtualmac_apple_auth.dylib" \
+        "$APPLEAUTH_OUT/libvirtualmac_ids_compat.dylib" \
+        "$APPLEAUTH_OUT/vmhostauth" \
+        "$PAYLOAD/Library/VirtualMac/AppleAuth/"
+    cp "$VZ_REPO_ROOT/vz/guest/appleauth/com.mac.virtual.anisetted.plist" \
+        "$VZ_REPO_ROOT/vz/guest/appleauth/com.mac.virtual.appleauth.plist" \
+        "$PAYLOAD/Library/LaunchDaemons/"
 fi
 # Do not encode checkout provenance into the guest payload. macOS 27 launchd
 # rejects quarantined LaunchAgents even when their syntax, ownership, and code
