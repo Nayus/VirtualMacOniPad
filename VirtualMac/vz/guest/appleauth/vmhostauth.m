@@ -129,10 +129,12 @@ vma_console_uid(void)
     const char *env_uid = getenv("VMHOSTAUTH_UID");
     if (env_uid && env_uid[0]) {
         long v = strtol(env_uid, NULL, 10);
-        if (v > 0) return (uid_t)v;
+        if (v >= 500) return (uid_t)v;
     }
     struct stat st;
-    if (stat("/dev/console", &st) == 0 && st.st_uid > 0)
+    /* Ignore root (0) and system accounts such as _windowserver (88) that
+     * transiently own /dev/console before the Aqua user session (uid >= 500) logs in. */
+    if (stat("/dev/console", &st) == 0 && st.st_uid >= 500)
         return st.st_uid;
     return 0;
 }
@@ -222,14 +224,14 @@ vma_job_is_injected(const VMAJobSpec *job, uid_t uid)
 static void
 vma_wait_bootout(NSString *target)
 {
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 60; i++) {
         NSString *probe = nil;
         if (vma_run(@[@"print", target], &probe) != 0) {
             break;
         }
-        usleep(200 * 1000);
+        usleep(50 * 1000);
     }
-    usleep(150 * 1000);
+    usleep(50 * 1000);
 }
 
 static bool
@@ -344,6 +346,11 @@ vma_ensure_state_dir(void)
     mkdir(VMA_STATE_DIR, 0755);
     chown(VMA_STATE_DIR, 0, 0);
     chmod(VMA_STATE_DIR, 0755);
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:@VMA_OVERRIDE_DIR "/system"
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm createDirectoryAtPath:@VMA_OVERRIDE_DIR "/gui"
+        withIntermediateDirectories:YES attributes:nil error:nil];
 }
 
 static int
@@ -409,37 +416,69 @@ vma_cmd_enable(bool waitForConsole)
 
     vma_ensure_state_dir();
 
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_group_t grp = dispatch_group_create();
     NSMutableArray *enabledSys = [NSMutableArray array];
+    NSMutableArray *enabledGui = [NSMutableArray array];
+    __block uid_t finalUid = 0;
+
+    /* Run system daemon injections in parallel so a slow bootout on one daemon
+     * (e.g. apsd/appstored during early boot) NEVER blocks gui/<uid>/com.apple.akd. */
     for (size_t i = 0; i < sizeof(kJobs) / sizeof(kJobs[0]); i++) {
         if (!kJobs[i].is_daemon) continue;
-        if (vma_enable_job(&kJobs[i], 0))
-            [enabledSys addObject:[NSString stringWithUTF8String:kJobs[i].label]];
+        const VMAJobSpec *job = &kJobs[i];
+        dispatch_group_async(grp, q, ^{
+            if (vma_enable_job(job, 0)) {
+                @synchronized (enabledSys) {
+                    [enabledSys addObject:[NSString stringWithUTF8String:job->label]];
+                }
+            }
+        });
     }
 
-    uid_t uid = vma_console_uid();
-    if (waitForConsole && uid == 0) {
-        for (int attempt = 0; attempt < 45 && uid == 0; attempt++) {
-            sleep(2);
-            uid = vma_console_uid();
+    /* Dedicated GUI watcher: polls /dev/console every 100ms and injects
+     * gui/<uid>/com.apple.akd + gui/<uid>/com.apple.appleaccountd + remaining
+     * agents in parallel the instant the desktop session appears. */
+    dispatch_group_async(grp, q, ^{
+        uid_t uid = vma_console_uid();
+        if (waitForConsole && uid == 0) {
+            for (int attempt = 0; attempt < 900 && uid == 0; attempt++) {
+                usleep(100 * 1000);
+                uid = vma_console_uid();
+            }
         }
-        if (uid > 0) {
-            /* Give Aqua loginwindow a moment to populate the gui/<uid> domain. */
-            sleep(3);
-        }
-    }
+        finalUid = uid;
+        if (uid == 0) return;
 
-    NSMutableArray *enabledGui = [NSMutableArray array];
-    if (uid > 0) {
+        if (waitForConsole) {
+            NSString *akdTarget = [NSString stringWithFormat:@"gui/%u/com.apple.akd", (unsigned)uid];
+            for (int attempt = 0; attempt < 60; attempt++) {
+                NSString *probe = nil;
+                if (vma_run(@[@"print", akdTarget], &probe) == 0) break;
+                usleep(100 * 1000);
+            }
+        }
+
+        dispatch_group_t guiGrp = dispatch_group_create();
         for (size_t i = 0; i < sizeof(kJobs) / sizeof(kJobs[0]); i++) {
             if (kJobs[i].is_daemon) continue;
-            if (vma_enable_job(&kJobs[i], uid))
-                [enabledGui addObject:[NSString stringWithUTF8String:kJobs[i].label]];
+            const VMAJobSpec *job = &kJobs[i];
+            dispatch_group_async(guiGrp, q, ^{
+                if (vma_enable_job(job, uid)) {
+                    @synchronized (enabledGui) {
+                        [enabledGui addObject:[NSString stringWithUTF8String:job->label]];
+                    }
+                }
+            });
         }
-    }
+        dispatch_group_wait(guiGrp, DISPATCH_TIME_FOREVER);
+    });
+
+    dispatch_group_wait(grp, DISPATCH_TIME_FOREVER);
 
     return vma_print_json(@{
         @"enabled": @YES,
-        @"console_uid": @((unsigned)uid),
+        @"console_uid": @((unsigned)finalUid),
         @"injected_system": enabledSys,
         @"injected_gui": enabledGui,
     });
